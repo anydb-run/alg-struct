@@ -1,0 +1,142 @@
+//! Ordered prefix-delta block builder.
+
+use alloc::vec::Vec;
+
+use eliasfano::EliasFano;
+
+use crate::{
+  DEFAULT_RESTART_INTERVAL, FOOTER_LEN, MAGIC, VERSION,
+  error::Error,
+  simd::common_prefix_len,
+  varint::{encode_u32, encoded_len_u32},
+};
+
+/// Builds a deterministic restart-point prefix-delta block from sorted key-value pairs.
+#[derive(Debug, Clone)]
+pub struct BlockBuilder {
+  restart_interval: u16,
+  data: Vec<u8>,
+  restart_li: Vec<u64>,
+  prev_key: Vec<u8>,
+  entry_n: u32,
+}
+
+impl Default for BlockBuilder {
+  #[inline]
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
+impl BlockBuilder {
+  /// Creates a builder with [`DEFAULT_RESTART_INTERVAL`].
+  #[inline]
+  pub fn new() -> Self {
+    Self::with_restart_interval(DEFAULT_RESTART_INTERVAL)
+  }
+
+  /// Creates a builder with the given restart interval, clamping `0` to `1`.
+  #[inline]
+  pub fn with_restart_interval(restart_interval: u16) -> Self {
+    Self {
+      restart_interval: restart_interval.max(1),
+      data: Vec::new(),
+      restart_li: Vec::new(),
+      prev_key: Vec::new(),
+      entry_n: 0,
+    }
+  }
+
+  /// Returns the number of entries pushed so far.
+  #[inline]
+  pub fn len(&self) -> usize {
+    self.entry_n as usize
+  }
+
+  /// Returns `true` if no entries have been pushed.
+  #[inline]
+  pub fn is_empty(&self) -> bool {
+    self.entry_n == 0
+  }
+
+  /// Appends a key-value pair; `key` must be strictly greater than the previous key.
+  pub fn push(&mut self, key: &[u8], val: &[u8]) -> Result<(), Error> {
+    if self.entry_n > 0 && key <= self.prev_key.as_slice() {
+      return Err(Error::NotSorted);
+    }
+    if self.entry_n == u32::MAX {
+      return Err(Error::InvalidLayout);
+    }
+
+    let is_restart = (self.entry_n as usize).is_multiple_of(self.restart_interval as usize);
+    let shared_len = if is_restart {
+      0
+    } else {
+      common_prefix_len(&self.prev_key, key)
+    };
+    let suffix = &key[shared_len..];
+
+    let shared_u32 = u32::try_from(shared_len).map_err(|_| Error::InvalidLayout)?;
+    let suffix_u32 = u32::try_from(suffix.len()).map_err(|_| Error::InvalidLayout)?;
+    let val_u32 = u32::try_from(val.len()).map_err(|_| Error::InvalidLayout)?;
+
+    let added = encoded_len_u32(shared_u32)
+      .checked_add(encoded_len_u32(suffix_u32))
+      .and_then(|n| n.checked_add(encoded_len_u32(val_u32)))
+      .and_then(|n| n.checked_add(suffix.len()))
+      .and_then(|n| n.checked_add(val.len()))
+      .ok_or(Error::InvalidLayout)?;
+
+    let new_data_len = self
+      .data
+      .len()
+      .checked_add(added)
+      .ok_or(Error::InvalidLayout)?;
+    if u32::try_from(new_data_len).is_err() {
+      return Err(Error::InvalidLayout);
+    }
+
+    if is_restart {
+      self.restart_li.push(self.data.len() as u64);
+    }
+
+    self.data.reserve(added);
+    encode_u32(shared_u32, &mut self.data);
+    encode_u32(suffix_u32, &mut self.data);
+    encode_u32(val_u32, &mut self.data);
+    self.data.extend_from_slice(suffix);
+    self.data.extend_from_slice(val);
+
+    self.prev_key.truncate(shared_len);
+    self.prev_key.extend_from_slice(suffix);
+    self.entry_n += 1;
+    Ok(())
+  }
+
+  /// Finalizes the block and appends its wire representation to `out`.
+  pub fn finish_into(self, out: &mut Vec<u8>) {
+    let ef = match EliasFano::from_sorted(&self.restart_li) {
+      Ok(ef) => ef,
+      Err(_) => unreachable!(),
+    };
+    let ef_len = ef.bytes();
+    out.reserve(self.data.len() + ef_len + FOOTER_LEN);
+    out.extend_from_slice(&self.data);
+    ef.encode_to(out);
+
+    out.extend_from_slice(&MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    out.extend_from_slice(&self.restart_interval.to_le_bytes());
+    out.extend_from_slice(&self.entry_n.to_le_bytes());
+    out.extend_from_slice(&(self.data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(ef_len as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+  }
+
+  /// Finalizes the block into a new byte vector.
+  pub fn finish(self) -> Vec<u8> {
+    let mut out = Vec::new();
+    self.finish_into(&mut out);
+    out
+  }
+}

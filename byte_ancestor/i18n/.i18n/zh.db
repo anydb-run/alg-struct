@@ -1,0 +1,26 @@
+$DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # 字节前缀索引
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` 为读多写少的路由表和订阅表构建不可变快照。它把相邻分支放在连续的节点区间，公共路径只保存一份。查询沿一条路径匹配，不分配内存，不依赖字符编码。
+mam74TXYfvXwZ8xNmyZa9A # 用法
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` 从短到长返回前缀的字节数和值的引用。路由先过滤失效条目，再取最后一项。订阅保留所有匹配。空前缀匹配任意键，重复前缀取最后一个值，同前缀的多个订阅者须先分组。
+9xEH8t3d9rtA5EU-zLL3aQ 构建时按字节稳定排序，随后按公共前缀分组。查询遇到单分支或覆盖全部首字节的节点时直接定位，其他节点用二分查找，再比较整段标签。分支数受单字节取值范围限制，耗时随查询键长线性增长。更新需重建快照，切换期间要为新旧索引和构建缓冲同时预留内存。
+@README.md/en/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Byte Prefix Index
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` builds immutable snapshots for read-heavy, write-light routing and subscription tables. It places adjacent branches in contiguous node intervals and stores shared paths only once. Queries match along a single path, allocate no memory, and do not depend on character encoding.
+mam74TXYfvXwZ8xNmyZa9A # Usage
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` returns prefix byte lengths and value references from shortest to longest. Routing first filters out invalidated entries, then selects the last one. Subscriptions retain all matches. An empty prefix matches any key; duplicate prefixes take the last value; and multiple subscribers sharing the same prefix must be grouped first.
+9xEH8t3d9rtA5EU-zLL3aQ On construction, entries are stably sorted by byte, then grouped by common prefix. A query that hits a single-branch node or one covering all first bytes resolves directly; other nodes use binary search followed by full-label comparison. Branch count is bounded by the single-byte value range, and lookup time grows linearly with query key length. Updates require rebuilding the snapshot, and during the transition, memory must be reserved for the old index, new index, and build buffer simultaneously.

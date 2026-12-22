@@ -1,0 +1,104 @@
+$tFlDFvpAFCRVh_U3ErLEqQ
+pWAddXrZfXQKW4-iH4pK4A # eliasfano
+Q5VF_TS5R-XaKb6mfh_dKg 面向单调非递减 `u64` 序列的紧凑 Elias-Fano 编解码库，支持 `no_std` 与零拷贝借用视图，并通过 [fearless_simd](https://crates.io/crates/fearless_simd) 加速批量高低位拆分与还原。
+9V78QUN16TIP1JTZ69tqzg 适用于 SST 块偏移索引、倒排列表等空间敏感的有序整数序列场景。
+Gg9tu7ev0fmbvOYk-7djzg ${ ./bench.md }
+_GojbSemJblchqyzfyB9cg # 特性
+ZV3BrLKbRUEQYvmRkQDx3w 位紧凑低位数组与一元编码高位位图组合存储，空间接近信息论下界
+77GYJJ0VIsD367peXrQ-vQ 定期采样 `select1` 索引，支持常数时间随机读取与快速后继查询
+98f1BEgjBhAX6UB0J0zxAA 序列化格式带魔数与版本校验，解码阶段严格验证长度、填充位、采样索引、溢出边界与单调性
+2dEWdY9qfBzuhUpJfyPVUQ 提供 `EliasFanoRef` 直接借用序列化字节，无需额外内存分配与对齐要求
+pc0WrRvWj5JjS4oDHwtCtg 纯安全 Rust 实现，零 `unsafe`
+d43qQInY_dId-WEfcYtS-g # 使用演示
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+Mbi_wPe0ctX5jjZ4FRJXBw use eliasfano::{EliasFano, EliasFanoRef};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+pHx61iiOSfv6TOkMuXYmcQ // 构造单调非递减偏移序列，如 SST 块位置或倒排列表。
+RPObtrdK0P6Ty0hkh9-IFw let offset_li: Vec<u64> = (0..1024).map(|i| i * 4 + (i % 3)).collect();
+MLmegkU3naRpf0L2cmnRAQ let ef = EliasFano::from_sorted(&offset_li).expect("encode sorted offsets");
+w6GTIAScVXgOIf5wn_ui1Q println!(
+BYXWjC8-_91bb0h_5MoCew "len={} bytes={} bits_per_entry={:.2}",
+SnVMLpn38Ymbvcuyv-FUgQ ef.len(),
+uMjr2SNbvz76H4Ld4YhpqQ ef.bytes(),
+caP4QeW5nLKQUM2eRSQzDw ef.bits_per_entry()
+KZe_heJqzNQzYK6xflgoZw // 随机读取与后继查询。
+WhYy7FzzJ0YgPRET9dRPVQ assert_eq!(ef.get(10), Some(offset_li[10]));
+OCsqXICrPUhmE5U_3vwnsw assert_eq!(ef.next_geq(100), Some((25, offset_li[25])));
+ImioOVsREpp7yKfpcQ5pFw // 批量随机读取。
+lBIftvkzHOFtcRujuOZUrQ let query_li = [0, 7, 255, 1023, 2000];
+7dHfFSmdSKC6_e3uXUXr1w let mut out = [None; 5];
+oIXhuZCansT9ebib-weXAw ef.get_batch(&query_li, &mut out);
+akt1IuTlrut_FNt44__qGQ println!("batch={out:?}");
+qVKU2P8njv97BYP34OIwzg // 直接从序列化字节构造零拷贝视图。
+V-pn1PwTwGNygMeOapHyNw let raw = ef.to_bytes();
+T7Rsr43P0altjOmikuvLRw let view = EliasFanoRef::from_bytes(&raw).expect("decode zero-copy view");
+F9d9wYB4C-gxhKPN9rhaAQ assert_eq!(view.max_val(), ef.max_val());
+2Cu5KfbW0RuTC7b61-TlGA assert!(view.iter().eq(offset_li.iter().copied()));
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # 接口说明
+v6oMBMAA81OFizr8QKlViQ `EliasFano`：拥有底层存储的编解码结构，提供 `from_sorted`、`from_bytes`、`to_bytes`、`encode_to`、`as_ref`、`get`、`get_batch`、`next_geq`、`iter`、`len`、`is_empty`、`max_val`、`bytes`、`bits_per_entry`
+F9RTLXDbMaRMusfaj7fLAg `EliasFanoRef`：基于序列化字节或 `EliasFano` 的零拷贝只读视图，提供 `from_bytes`、`get`、`get_batch`、`next_geq`、`iter`、`len`、`is_empty`、`max_val`
+mEyI2O9AmC5gK-5pzdmmhw `Iter`：按序遍历全部数值的迭代器，实现 `Iterator` 与 `ExactSizeIterator`
+G9XO1_9FvLvYJWjAc8rdXw `Error`：编码与校验失败时返回的错误枚举，实现 `Display` 与 `core::error::Error`
+@README.md/en/tFlDFvpAFCRVh_U3ErLEqQ
+pWAddXrZfXQKW4-iH4pK4A # eliasfano
+Q5VF_TS5R-XaKb6mfh_dKg A compact Elias-Fano codec for monotonically non-decreasing `u64` sequences, with `no_std` support and zero-copy borrow views, and accelerated batch high/low-bit splitting and reconstruction via [fearless_simd](https://crates.io/crates/fearless_simd).
+9V78QUN16TIP1JTZ69tqzg Suitable for space-sensitive ordered integer sequence scenarios such as SST block offset indexes and inverted lists.
+Gg9tu7ev0fmbvOYk-7djzg ${ ./bench.md }
+_GojbSemJblchqyzfyB9cg # Features
+ZV3BrLKbRUEQYvmRkQDx3w Combined storage of a bit-packed low-bit array and a unary-coded high-bit bitmap, approaching the information-theoretic lower bound in space
+77GYJJ0VIsD367peXrQ-vQ Periodically sampled `select1` indexes enable constant-time random access and fast successor queries
+98f1BEgjBhAX6UB0J0zxAA The serialization format includes a magic number and version check; the decoding phase strictly validates length, padding bits, sample indexes, overflow boundaries, and monotonicity
+2dEWdY9qfBzuhUpJfyPVUQ `EliasFanoRef` borrows serialized bytes directly with no additional memory allocation or alignment requirement
+pc0WrRvWj5JjS4oDHwtCtg Pure safe Rust implementation with zero `unsafe`
+d43qQInY_dId-WEfcYtS-g # Usage
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+Mbi_wPe0ctX5jjZ4FRJXBw use eliasfano::{EliasFano, EliasFanoRef};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+pHx61iiOSfv6TOkMuXYmcQ // Build a monotonically non-decreasing offset sequence, e.g., SST block positions or an inverted list.
+RPObtrdK0P6Ty0hkh9-IFw let offset_li: Vec<u64> = (0..1024).map(|i| i * 4 + (i % 3)).collect();
+MLmegkU3naRpf0L2cmnRAQ let ef = EliasFano::from_sorted(&offset_li).expect("encode sorted offsets");
+w6GTIAScVXgOIf5wn_ui1Q println!(
+BYXWjC8-_91bb0h_5MoCew "len={} bytes={} bits_per_entry={:.2}",
+SnVMLpn38Ymbvcuyv-FUgQ ef.len(),
+uMjr2SNbvz76H4Ld4YhpqQ ef.bytes(),
+caP4QeW5nLKQUM2eRSQzDw ef.bits_per_entry()
+KZe_heJqzNQzYK6xflgoZw // Random access and successor queries.
+WhYy7FzzJ0YgPRET9dRPVQ assert_eq!(ef.get(10), Some(offset_li[10]));
+OCsqXICrPUhmE5U_3vwnsw assert_eq!(ef.next_geq(100), Some((25, offset_li[25])));
+ImioOVsREpp7yKfpcQ5pFw // Batch random access.
+lBIftvkzHOFtcRujuOZUrQ let query_li = [0, 7, 255, 1023, 2000];
+7dHfFSmdSKC6_e3uXUXr1w let mut out = [None; 5];
+oIXhuZCansT9ebib-weXAw ef.get_batch(&query_li, &mut out);
+akt1IuTlrut_FNt44__qGQ println!("batch={out:?}");
+qVKU2P8njv97BYP34OIwzg // Construct a zero-copy view directly from serialized bytes.
+V-pn1PwTwGNygMeOapHyNw let raw = ef.to_bytes();
+T7Rsr43P0altjOmikuvLRw let view = EliasFanoRef::from_bytes(&raw).expect("decode zero-copy view");
+F9d9wYB4C-gxhKPN9rhaAQ assert_eq!(view.max_val(), ef.max_val());
+2Cu5KfbW0RuTC7b61-TlGA assert!(view.iter().eq(offset_li.iter().copied()));
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # API
+v6oMBMAA81OFizr8QKlViQ `EliasFano`: an owning codec struct providing `from_sorted`, `from_bytes`, `to_bytes`, `encode_to`, `as_ref`, `get`, `get_batch`, `next_geq`, `iter`, `len`, `is_empty`, `max_val`, `bytes`, `bits_per_entry`
+F9RTLXDbMaRMusfaj7fLAg `EliasFanoRef`: a zero-copy read-only view over serialized bytes or an `EliasFano` instance, providing `from_bytes`, `get`, `get_batch`, `next_geq`, `iter`, `len`, `is_empty`, `max_val`
+mEyI2O9AmC5gK-5pzdmmhw `Iter`: an iterator that traverses all values in order; implements `Iterator` and `ExactSizeIterator`
+G9XO1_9FvLvYJWjAc8rdXw `Error`: an error enum returned on encoding or validation failure; implements `Display` and `core::error::Error`
+$AnAYe4F-9D5gZbpOpmFiUg
+hSPAURM6WzjoR7hZLeSyMA # 性能评测
+e_1dsQEp9exnUdqLSAN-EA 评测环境为 Apple M2 Max，使用 `bench` 配置文件（开启全量链接时优化）实测，所有路径均通过确定性结果校验指纹一致。
+1VzS3KOEkLM_HAzNvTxFhA 空间占用：6.48 bits/entry（相对 64 位原始整数缩小约 9.88 倍）
+2J9abPdQbWvPirNn8rOolA `from_sorted` 向量编码：2.41 ns/item
+g5ljlaLhDSsyYQougGVEtQ `from_sorted` 标量编码：2.41 ns/item
+2wEJMOUaK73MVuz7_5hmMw `get` 随机单点读取：17.73 ns/op
+kjqo87wcxJj-uwmzg76-DA `get_batch` 批量读取：20.00 ns/op
+0nfiG5LaTbNVsN5DT8O6yA `next_geq` 后继查找：50.11 ns/op
+Si7njJbfap_J23FXjSq1Mw `iter` 顺序迭代：1.51 ns/item
+@bench.md/en/AnAYe4F-9D5gZbpOpmFiUg
+hSPAURM6WzjoR7hZLeSyMA # Performance Benchmark
+e_1dsQEp9exnUdqLSAN-EA Benchmarks were measured on an Apple M2 Max using the `bench` profile (with full link-time optimization enabled); all code paths produced identical fingerprints under deterministic result verification.
+1VzS3KOEkLM_HAzNvTxFhA Space usage: 6.48 bits/entry (about 9.88× smaller than raw 64-bit integers)
+2J9abPdQbWvPirNn8rOolA `from_sorted` vectorized encoding: 2.41 ns/item
+g5ljlaLhDSsyYQougGVEtQ `from_sorted` scalar encoding: 2.41 ns/item
+2wEJMOUaK73MVuz7_5hmMw `get` random single-point read: 17.73 ns/op
+kjqo87wcxJj-uwmzg76-DA `get_batch` batch read: 20.00 ns/op
+0nfiG5LaTbNVsN5DT8O6yA `next_geq` successor lookup: 50.11 ns/op
+Si7njJbfap_J23FXjSq1Mw `iter` sequential iteration: 1.51 ns/item

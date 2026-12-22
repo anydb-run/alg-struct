@@ -1,0 +1,118 @@
+$3IReurINiHXIMb_jfnoldg
+glo-8u_fxu9_AeRTtlHHnw # prefix_block
+BR-TM2faFITDDmQyyG8aUg 确定性重启点前缀增量有序块编解码库，支持 `no_std` 与零拷贝借用视图。
+hztlU8dlFEkPBFB_zBBkvQ 使用 [eliasfano](https://crates.io/crates/eliasfano) 紧凑索引重启点字节偏移，使用 [fearless_simd](https://crates.io/crates/fearless_simd) 向量化计算相邻键共享前缀长度，适合 SST 数据块与紧凑对象元数据块。
+Gg9tu7ev0fmbvOYk-7djzg ${ ./bench.md }
+_GojbSemJblchqyzfyB9cg # 特性
+9PYiizJ_4sqKTiGpaypstA 严格要求写入键按字节序递增，拒绝重复或乱序键
+lof-hMtYDZpdy8-iGSv4xg 按重启间隔存储完整键与前缀增量后缀，结合变长整数编码降低重复前缀开销
+ZFm6Q2QG2cfdJ1YZA32q3g 使用 Elias-Fano 编码重启点字节偏移，解码端通过零拷贝视图二分定位
+8htH35m8TNKV6j-WkBvuPA 尾部带魔数、版本、保留标志与长度校验，对截断、损坏或非法布局输入返回错误而不触发崩溃
+tnT3ZG4kPlQz4v0F2wkYVQ `get` 无堆分配查找并返回借用值切片，提供双向游标支持顺序与逆序遍历
+pc0WrRvWj5JjS4oDHwtCtg 纯安全 Rust 实现，零 `unsafe`
+d43qQInY_dId-WEfcYtS-g # 使用演示
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+A4AfSs17k8YGlS8slb9WqQ use prefix_block::{BlockBuilder, BlockRef};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+XhELRTnJIMiqtfBEY_wRNA let mut builder = BlockBuilder::new();
+rODCi0xu-pfghQNRqTYiMA let mut raw_len = 0usize;
+AJOuG93UhsTQCkScU3aQcQ // 写入按字节序严格递增的多租户对象键。
+Gi8FeLvHxMm7er-ITTIqKQ for idx in 0..64u32 {
+STLdv_PWVqe_5v7FN68dxg let key = format!("tenant/acme/bucket/assets/2026/12/22/object-{idx:04}.bin");
+Nmz5_tLcBzFd2dn3Y9y2Ww let val = format!("meta:{idx}");
+F9nwktl3oAFDrZuhR_Jglg raw_len += key.len() + val.len();
+so162lngHTzGOrYx0qG4Pg builder.push(key.as_bytes(), val.as_bytes()).expect("sorted key");
+SGq6-2mSlFW3Oc2t0XP36A let encoded = builder.finish();
+w6GTIAScVXgOIf5wn_ui1Q println!(
+uNClSwmjlvzZnYp_6IbJvg "entries=64 raw_bytes={raw_len} encoded_bytes={} ratio={:.2}x",
+tXYapWjfzihFKl5N8vvf5g encoded.len(),
+zFwpIzDIMtMxAUXAT8qFBw raw_len as f64 / encoded.len() as f64
+CFDqMuzEKvPbGyCb7IMV2A // 零拷贝校验并执行点查。
+n77g12j2GO8Ig1-sfSchaQ let block = BlockRef::from_bytes(&encoded).expect("valid block");
+IzQCTo9LQ2UPfuXqT4cCOA let target = b"tenant/acme/bucket/assets/2026/12/22/object-0023.bin";
+hX-6rDMZW4IfcFv_Il4VLw assert_eq!(block.get(target), Some(b"meta:23".as_slice()));
+zDM2jrRMy33yoy9garU8Vg assert_eq!(block.get(b"tenant/acme/missing"), None);
+92x1H09MIPtKAzR1NMKJug // 定位到首个大于等于目标的键并向后遍历。
+m9LzxSs1IWiXlEwO26Tt-w let mut cursor = block.seek(b"tenant/acme/bucket/assets/2026/12/22/object-0060");
+DDlF3r3v7oJvNEYWHHDFpg while cursor.valid() {
+cfW_1njgHdo2aOD848f3Ag let k = core::str::from_utf8(cursor.key().unwrap_or(&[])).unwrap_or("");
+G9bRvD65dr3g2CZOkWK3AQ let v = core::str::from_utf8(cursor.val().unwrap_or(&[])).unwrap_or("");
+BsbtN5jw-7SXP7V0H-rJOQ println!("{k} => {v}");
+Th5C1BubbuflPsWYJAhg3A cursor.advance();
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # 接口说明
+y9m0fFmfJWJfp5E_13WTUQ `DEFAULT_RESTART_INTERVAL`：默认重启点间隔常量
+2F2rKWkHrwfNvOF__oO2gg `BlockBuilder`：块构建器，提供 `new`、`with_restart_interval`、`push`、`len`、`is_empty`、`finish`、`finish_into`
+dkIUeWsHwXrjbsChXGpXcg `BlockRef`：基于序列化字节的零拷贝只读视图，提供 `from_bytes`、`len`、`is_empty`、`restart_interval`、`get`、`seek`、`iter`
+2n2dH240M8wxAUnHoSBSnQ `Cursor`：双向游标，提供 `valid`、`key`、`val`、`advance`、`prev`、`seek_to_first`、`seek_to_last`
+qN_to-BVeMCtbmhmXEKWNg `common_prefix_len`：基于向量指令计算两个字节切片的最长共享前缀长度
+hxwlobEy49dHF1MCeByV1g `Error`：构建与校验失败时返回的错误枚举，实现 `Display` 与 `core::error::Error`
+@README.md/en/3IReurINiHXIMb_jfnoldg
+glo-8u_fxu9_AeRTtlHHnw # prefix_block
+BR-TM2faFITDDmQyyG8aUg Deterministic restart-point prefix-incremental ordered block codec library, supporting `no_std` and zero-copy borrowed views.
+hztlU8dlFEkPBFB_zBBkvQ Uses [eliasfano](https://crates.io/crates/eliasfano) to compactly index restart-point byte offsets, and [fearless_simd](https://crates.io/crates/fearless_simd) to vectorize the computation of shared prefix lengths between adjacent keys. Suitable for SST data blocks and compact object metadata blocks.
+Gg9tu7ev0fmbvOYk-7djzg ${ ./bench.md }
+_GojbSemJblchqyzfyB9cg # Features
+9PYiizJ_4sqKTiGpaypstA Keys must be written in strictly increasing byte order; duplicate or out-of-order keys are rejected
+lof-hMtYDZpdy8-iGSv4xg Stores full keys and prefix-increment suffixes at each restart interval, combining variable-length integer encoding to reduce repeated prefix overhead
+ZFm6Q2QG2cfdJ1YZA32q3g Uses Elias-Fano encoding for restart-point byte offsets; the decoder locates entries via binary search over zero-copy views
+8htH35m8TNKV6j-WkBvuPA Appends magic number, version, reserved flags, and length checksum at the tail; returns errors for truncated, corrupted, or invalid-layout inputs without triggering crashes
+tnT3ZG4kPlQz4v0F2wkYVQ `get` performs lookup without heap allocation and returns a borrowed value slice; provides a bidirectional cursor for forward and reverse traversal
+pc0WrRvWj5JjS4oDHwtCtg Purely safe Rust implementation, zero `unsafe`
+d43qQInY_dId-WEfcYtS-g # Usage example
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+A4AfSs17k8YGlS8slb9WqQ use prefix_block::{BlockBuilder, BlockRef};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+XhELRTnJIMiqtfBEY_wRNA let mut builder = BlockBuilder::new();
+rODCi0xu-pfghQNRqTYiMA let mut raw_len = 0usize;
+AJOuG93UhsTQCkScU3aQcQ // Write multi-tenant object keys in strictly increasing byte order.
+Gi8FeLvHxMm7er-ITTIqKQ for idx in 0..64u32 {
+STLdv_PWVqe_5v7FN68dxg let key = format!("tenant/acme/bucket/assets/2026/12/22/object-{idx:04}.bin");
+Nmz5_tLcBzFd2dn3Y9y2Ww let val = format!("meta:{idx}");
+F9nwktl3oAFDrZuhR_Jglg raw_len += key.len() + val.len();
+so162lngHTzGOrYx0qG4Pg builder.push(key.as_bytes(), val.as_bytes()).expect("sorted key");
+SGq6-2mSlFW3Oc2t0XP36A let encoded = builder.finish();
+w6GTIAScVXgOIf5wn_ui1Q println!(
+uNClSwmjlvzZnYp_6IbJvg "entries=64 raw_bytes={raw_len} encoded_bytes={} ratio={:.2}x",
+tXYapWjfzihFKl5N8vvf5g encoded.len(),
+zFwpIzDIMtMxAUXAT8qFBw raw_len as f64 / encoded.len() as f64
+CFDqMuzEKvPbGyCb7IMV2A // Validate with zero copy and perform a point lookup.
+n77g12j2GO8Ig1-sfSchaQ let block = BlockRef::from_bytes(&encoded).expect("valid block");
+IzQCTo9LQ2UPfuXqT4cCOA let target = b"tenant/acme/bucket/assets/2026/12/22/object-0023.bin";
+hX-6rDMZW4IfcFv_Il4VLw assert_eq!(block.get(target), Some(b"meta:23".as_slice()));
+zDM2jrRMy33yoy9garU8Vg assert_eq!(block.get(b"tenant/acme/missing"), None);
+92x1H09MIPtKAzR1NMKJug // Seek to the first key greater than or equal to the target and iterate backward.
+m9LzxSs1IWiXlEwO26Tt-w let mut cursor = block.seek(b"tenant/acme/bucket/assets/2026/12/22/object-0060");
+DDlF3r3v7oJvNEYWHHDFpg while cursor.valid() {
+cfW_1njgHdo2aOD848f3Ag let k = core::str::from_utf8(cursor.key().unwrap_or(&[])).unwrap_or("");
+G9bRvD65dr3g2CZOkWK3AQ let v = core::str::from_utf8(cursor.val().unwrap_or(&[])).unwrap_or("");
+BsbtN5jw-7SXP7V0H-rJOQ println!("{k} => {v}");
+Th5C1BubbuflPsWYJAhg3A cursor.advance();
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # Interface overview
+y9m0fFmfJWJfp5E_13WTUQ `DEFAULT_RESTART_INTERVAL`: Default constant for the restart-point interval
+2F2rKWkHrwfNvOF__oO2gg `BlockBuilder`: Block builder providing `new`, `with_restart_interval`, `push`, `len`, `is_empty`, `finish`, `finish_into`
+dkIUeWsHwXrjbsChXGpXcg `BlockRef`: Zero-copy read-only view over serialized bytes, providing `from_bytes`, `len`, `is_empty`, `restart_interval`, `get`, `seek`, `iter`
+2n2dH240M8wxAUnHoSBSnQ `Cursor`: Bidirectional cursor providing `valid`, `key`, `val`, `advance`, `prev`, `seek_to_first`, `seek_to_last`
+qN_to-BVeMCtbmhmXEKWNg `common_prefix_len`: Computes the longest shared prefix length between two byte slices using SIMD instructions
+hxwlobEy49dHF1MCeByV1g `Error`: Error enum returned on build or validation failure, implementing `Display` and `core::error::Error`
+$wMFR_UGAB8-5oClmEhcJeA
+hSPAURM6WzjoR7hZLeSyMA # 性能评测
+gJ_blLhII9Dbcns3oDAyyA 评测环境为 Apple M2 Max，使用 `bench` 配置文件（开启全量链接时优化）实测，全部路径通过确定性校验指纹一致。
+IYUizOWyhpSHRtJerqh32g 原始样本字节：427563 B，编码后字节：137305 B（压缩比 3.11 倍）
+g53AvWzIiEeLTtwMnEqSkw `build` 构建耗时：33.29 ns/entry
+l5zTTUvzFmeBKb09-4LUWw `get` 点查耗时：556.38 ns/op
+BVW2YyfiMWlyFD5NFxnnEg `seek` 定位耗时：678.30 ns/op
+HCyRtWSZc0ryKZF7lFkFEw `iter` 顺序遍历耗时：35.10 ns/entry
+HPlmK0uEF6QVq1ymDwo2wQ `common_prefix_len` 向量路径：21.62 ns/op
+tDnerBc9-7XCP55lwTjSww `common_prefix_len` 标量路径：151.20 ns/op（加速 6.99 倍）
+@bench.md/en/wMFR_UGAB8-5oClmEhcJeA
+hSPAURM6WzjoR7hZLeSyMA # Performance Benchmark
+gJ_blLhII9Dbcns3oDAyyA Benchmarked on Apple M2 Max using the `bench` profile (optimized with full linking enabled); all paths verified with consistent deterministic checksums.
+IYUizOWyhpSHRtJerqh32g Raw sample bytes: 427563 B, encoded bytes: 137305 B (3.11x compression ratio)
+g53AvWzIiEeLTtwMnEqSkw `build` time: 33.29 ns/entry
+l5zTTUvzFmeBKb09-4LUWw `get` point lookup: 556.38 ns/op
+BVW2YyfiMWlyFD5NFxnnEg `seek` lookup: 678.30 ns/op
+HCyRtWSZc0ryKZF7lFkFEw `iter` sequential iteration: 35.10 ns/entry
+HPlmK0uEF6QVq1ymDwo2wQ `common_prefix_len` vectorized path: 21.62 ns/op
+tDnerBc9-7XCP55lwTjSww `common_prefix_len` scalar path: 151.20 ns/op (6.99x speedup)

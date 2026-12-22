@@ -1,0 +1,62 @@
+$g7U0prAaFEVmXqWdn9_IAA
+ijrAvAHARsigEPIm9oNgRQ # loser_tree
+NRo0mfCurVvot730SB5ENA 面向存储引擎归并压缩与数据库外部排序的扁平数组败者树库，纯安全 Rust 实现并支持 `no_std`，零外部依赖。
+WvqBJjvLOc3GbxQJiA33Wg 相比传统二叉堆每次出队需要最多两倍对数次比较，败者树将每步比较次数压缩至 `ceil(log2(k))`，并在键相等时按流编号升序稳定决胜，天然契合 LSM 层级优先级与 SQL 稳定归并。
+_GojbSemJblchqyzfyB9cg # 特性
+Xhz8S9e_zBZyeRH-i790Ag 扁平连续数组布局：仅维护一份幂次大小的败者索引数组，缓存局部性优异
+14X4eLPAyNLnSNwjx-8fvg 稳定决胜语义：等键场景始终由编号更小的输入流优先输出
+fGOoJ6_dxtMOxYtDSUn41Q 零额外拷贝替换：`replace_winner` 在一次回放内完成出队与补位
+P5-c1A70xjPaf2-OR6ZlEg 零 `unsafe` 与零依赖，支持 `no_std` 加 `alloc`
+d43qQInY_dId-WEfcYtS-g # 使用演示
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+sUJQCTFlcOnQPACht4Ormg use loser_tree::LoserTree;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+wbTf71z6n82nufQW-2rZhw let mut run_li = [
+AIjDqu-JbjvPIxkDT41lgQ vec![1u64, 4, 7, 10].into_iter(),
+aMN9OTbXqP30fHQb--pChw vec![2u64, 4, 8, 12].into_iter(),
+BaDFhg4qxrpUwwpZxGAImg vec![0u64, 3, 7, 9].into_iter(),
+vX24jRvxQKy8xSAw-1toxQ let head_li = run_li.iter_mut().map(|r| r.next()).collect();
+Ucmv7BhxdFSFGqOnc3ds4Q let mut tree = LoserTree::with_ord(head_li);
+L8YHcn6xHgyxOKeCHozFyg let mut merged = Vec::new();
+8_4_ns-8XIsfnUupMxUJxA while let Some((stream_idx, _)) = tree.peek_winner() {
+7OgZhsTh9toj-TGbe2dL3Q let next = run_li[stream_idx].next();
+WZsRl_kx8D_7M9Lx3Q_n0g let (idx, val) = tree.replace_winner(next).expect("winner");
+PqnVXemS8xf7liON1Qlgtg merged.push((val, idx));
+fwy-XfVIVXr2S0ezeXMLVQ println!("merged={merged:?}");
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # 接口说明
+5J1sqNlKhfHiJj9Zw-mJww `LoserTree::with_ord`：基于 `Ord` 构造小顶败者树
+5_QEe-KhZCRop8dwz9rcig `LoserTree::new`：基于自定义比较函数构造败者树
+axrg6y5j2ksUGWeUWYAOvg `peek_winner`、`replace_winner`、`pop_winner`：查看、替换与弹出当前胜者
+fmKcr_6qI2uL5G2IFhiU5Q `stream_len`、`is_empty`：查询输入流数量与耗尽状态
+@README.md/en/g7U0prAaFEVmXqWdn9_IAA
+ijrAvAHARsigEPIm9oNgRQ # loser_tree
+NRo0mfCurVvot730SB5ENA A flat-array loser tree library for merge compression in storage engines and external sorting in databases, implemented in pure safe Rust with `no_std` support and zero external dependencies.
+WvqBJjvLOc3GbxQJiA33Wg In contrast to a conventional binary heap requiring up to two log comparisons per dequeue, the loser tree compresses per-step comparisons to `ceil(log2(k))` and stably breaks ties by ascending stream index, naturally aligning with LSM level priority and SQL stable merge.
+_GojbSemJblchqyzfyB9cg # Features
+Xhz8S9e_zBZyeRH-i790Ag Flat contiguous array layout: maintains a single power-of-two sized loser index array with excellent cache locality
+14X4eLPAyNLnSNwjx-8fvg Stable tie-breaking semantics: in equal-key scenarios the input stream with the smaller index always emits first
+fGOoJ6_dxtMOxYtDSUn41Q Zero extra-copy replacement: `replace_winner` completes dequeue and backfill in a single replay pass
+P5-c1A70xjPaf2-OR6ZlEg Zero `unsafe` and zero dependencies, supports `no_std` with `alloc`
+d43qQInY_dId-WEfcYtS-g # Usage
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+sUJQCTFlcOnQPACht4Ormg use loser_tree::LoserTree;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+wbTf71z6n82nufQW-2rZhw let mut run_li = [
+AIjDqu-JbjvPIxkDT41lgQ vec![1u64, 4, 7, 10].into_iter(),
+aMN9OTbXqP30fHQb--pChw vec![2u64, 4, 8, 12].into_iter(),
+BaDFhg4qxrpUwwpZxGAImg vec![0u64, 3, 7, 9].into_iter(),
+vX24jRvxQKy8xSAw-1toxQ let head_li = run_li.iter_mut().map(|r| r.next()).collect();
+Ucmv7BhxdFSFGqOnc3ds4Q let mut tree = LoserTree::with_ord(head_li);
+L8YHcn6xHgyxOKeCHozFyg let mut merged = Vec::new();
+8_4_ns-8XIsfnUupMxUJxA while let Some((stream_idx, _)) = tree.peek_winner() {
+7OgZhsTh9toj-TGbe2dL3Q let next = run_li[stream_idx].next();
+WZsRl_kx8D_7M9Lx3Q_n0g let (idx, val) = tree.replace_winner(next).expect("winner");
+PqnVXemS8xf7liON1Qlgtg merged.push((val, idx));
+fwy-XfVIVXr2S0ezeXMLVQ println!("merged={merged:?}");
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # API
+5J1sqNlKhfHiJj9Zw-mJww `LoserTree::with_ord`: constructs a min-loser tree based on `Ord`
+5_QEe-KhZCRop8dwz9rcig `LoserTree::new`: constructs a loser tree with a custom comparison function
+axrg6y5j2ksUGWeUWYAOvg `peek_winner`, `replace_winner`, `pop_winner`: inspect, replace, and pop the current winner
+fmKcr_6qI2uL5G2IFhiU5Q `stream_len`, `is_empty`: query the number of input streams and exhaustion status

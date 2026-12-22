@@ -1,0 +1,191 @@
+//! SwissTable 16-slot SIMD group table for SQL hash aggregation and `DISTINCT`.
+
+use alloc::{vec, vec::Vec};
+
+use crate::{
+  error::Error,
+  simd::{EMPTY_CTRL, h2, match_byte, match_empty},
+};
+
+const GROUP_WIDTH: usize = 16;
+const EMPTY_ID: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct GroupSlot {
+  hash: u64,
+  group_id: u32,
+}
+
+const EMPTY_SLOT: GroupSlot = GroupSlot {
+  hash: 0,
+  group_id: EMPTY_ID,
+};
+
+/// Compact open-addressing hash table assigning dense `0..len` group IDs.
+///
+/// Uses caller-supplied equality predicates so keys live in external columnar
+/// or arena storage without cloning bytes into hash-table slots.
+#[derive(Clone)]
+pub struct FlatGroupTable {
+  ctrl_li: Vec<[u8; GROUP_WIDTH]>,
+  slot_li: Vec<GroupSlot>,
+  group_mask: usize,
+  len: usize,
+  growth_left: usize,
+}
+
+impl Default for FlatGroupTable {
+  fn default() -> Self {
+    Self::new(0)
+  }
+}
+
+impl FlatGroupTable {
+  /// Allocates a group table sized for approximately `group_hint` distinct groups.
+  pub fn new(group_hint: usize) -> Self {
+    let min_slots = group_hint.saturating_mul(8) / 7 + 1;
+    let groups = min_slots.div_ceil(GROUP_WIDTH).next_power_of_two().max(1);
+    let cap = groups * GROUP_WIDTH;
+    Self {
+      ctrl_li: vec![[EMPTY_CTRL; GROUP_WIDTH]; groups],
+      slot_li: vec![EMPTY_SLOT; cap],
+      group_mask: groups - 1,
+      len: 0,
+      growth_left: (cap * 7) / 8,
+    }
+  }
+
+  /// Clears all groups while retaining backing memory.
+  pub fn clear(&mut self) {
+    self.ctrl_li.fill([EMPTY_CTRL; GROUP_WIDTH]);
+    self.slot_li.fill(EMPTY_SLOT);
+    self.len = 0;
+    self.growth_left = (self.slot_li.len() * 7) / 8;
+  }
+
+  /// Number of distinct groups registered.
+  #[inline]
+  pub fn len(&self) -> usize {
+    self.len
+  }
+
+  /// Returns `true` when no groups have been registered.
+  #[inline]
+  pub fn is_empty(&self) -> bool {
+    self.len == 0
+  }
+
+  /// Finds an existing group matching `(hash, eq_fn)` without mutating the table.
+  #[inline]
+  pub fn find<F: FnMut(u32) -> bool>(&self, hash: u64, mut eq_fn: F) -> Option<u32> {
+    if self.slot_li.is_empty() {
+      return None;
+    }
+    let tag = h2(hash);
+    let mut g = (hash as usize) & self.group_mask;
+    loop {
+      let base = g * GROUP_WIDTH;
+      let ctrl_group = &self.ctrl_li[g];
+      let mut match_mask = match_byte(ctrl_group, tag);
+      while match_mask != 0 {
+        let lane = match_mask.trailing_zeros() as usize;
+        match_mask &= match_mask - 1;
+        let slot = self.slot_li[base + lane];
+        if slot.hash == hash && eq_fn(slot.group_id) {
+          return Some(slot.group_id);
+        }
+      }
+      if match_empty(ctrl_group) != 0 {
+        return None;
+      }
+      g = (g + 1) & self.group_mask;
+    }
+  }
+
+  /// Finds an existing group or allocates the next dense `u32` group ID.
+  ///
+  /// Returns `(group_id, inserted)`.
+  pub fn find_or_insert<F: FnMut(u32) -> bool>(
+    &mut self,
+    hash: u64,
+    mut eq_fn: F,
+  ) -> Result<(u32, bool), Error> {
+    if self.slot_li.is_empty() {
+      *self = Self::new(16);
+    }
+    let tag = h2(hash);
+    loop {
+      let mut g = (hash as usize) & self.group_mask;
+      loop {
+        let base = g * GROUP_WIDTH;
+        let ctrl_group = &self.ctrl_li[g];
+        let mut match_mask = match_byte(ctrl_group, tag);
+        while match_mask != 0 {
+          let lane = match_mask.trailing_zeros() as usize;
+          match_mask &= match_mask - 1;
+          let slot = self.slot_li[base + lane];
+          if slot.hash == hash && eq_fn(slot.group_id) {
+            return Ok((slot.group_id, false));
+          }
+        }
+        let empty_mask = match_empty(ctrl_group);
+        if empty_mask != 0 {
+          if self.growth_left == 0 {
+            self.grow();
+            break;
+          }
+          let new_id = u32::try_from(self.len).map_err(|_| Error::GroupLimitExceeded)?;
+          if new_id == EMPTY_ID {
+            return Err(Error::GroupLimitExceeded);
+          }
+          let lane = empty_mask.trailing_zeros() as usize;
+          let idx = base + lane;
+          self.ctrl_li[g][lane] = tag;
+          self.slot_li[idx] = GroupSlot {
+            hash,
+            group_id: new_id,
+          };
+          self.len += 1;
+          self.growth_left -= 1;
+          return Ok((new_id, true));
+        }
+        g = (g + 1) & self.group_mask;
+      }
+    }
+  }
+
+  fn grow(&mut self) {
+    let new_groups = ((self.group_mask + 1) * 2).max(1);
+    let new_cap = new_groups * GROUP_WIDTH;
+    let new_mask = new_groups - 1;
+    let mut new_ctrl = vec![[EMPTY_CTRL; GROUP_WIDTH]; new_groups];
+    let mut new_slots = vec![EMPTY_SLOT; new_cap];
+
+    for (g_idx, ctrl_group) in self.ctrl_li.iter().enumerate() {
+      let src_base = g_idx * GROUP_WIDTH;
+      for (lane_idx, &ctrl) in ctrl_group.iter().enumerate() {
+        if ctrl == EMPTY_CTRL {
+          continue;
+        }
+        let slot = self.slot_li[src_base + lane_idx];
+        let mut g = (slot.hash as usize) & new_mask;
+        loop {
+          let base = g * GROUP_WIDTH;
+          let empty_mask = match_empty(&new_ctrl[g]);
+          if empty_mask != 0 {
+            let lane = empty_mask.trailing_zeros() as usize;
+            new_ctrl[g][lane] = ctrl;
+            new_slots[base + lane] = slot;
+            break;
+          }
+          g = (g + 1) & new_mask;
+        }
+      }
+    }
+
+    self.ctrl_li = new_ctrl;
+    self.slot_li = new_slots;
+    self.group_mask = new_mask;
+    self.growth_left = (new_cap * 7) / 8 - self.len;
+  }
+}

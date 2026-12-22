@@ -1,0 +1,110 @@
+$35gHdHqiT0h-xYF3hhc6dw
+nSKfVSKb2AoKFTkbcZRyWw # ptr_mph
+Apog4-bjjs-3Dlnbjdia2A 面向静态唯一键集合的 PtrHash 最小完美哈希库，支持 `no_std` 与零拷贝借用视图，使用 [eliasfano](https://crates.io/crates/eliasfano) 压缩溢出重映射，通过 [ihash](https://crates.io/crates/ihash) 提供字节键哈希，并借助 [fearless_simd](https://crates.io/crates/fearless_simd) 加速批量哈希混合与引导值计算。
+53OhWGycg4rYZYeqkrblhw 适用于词典索引、静态路由表、只读键值快照等追求低内存占用与常数时间定位的场景。
+Gg9tu7ev0fmbvOYk-7djzg ${ ./bench.md }
+_GojbSemJblchqyzfyB9cg # 特性
+hYoIdv6ZGsSaJhp-VEAVwg 采用固定宽度引导值与 60/30 偏斜分桶策略，大桶优先放置并配合有界布谷鸟驱逐
+UeBd8GZOH56st_pF5hIXRQ 溢出槽位通过 [eliasfano](https://crates.io/crates/eliasfano) 编码为单调非递减序列，支持零拷贝借用查询
+l4dHpLMiusIHyqAPUF5-5A 构建期检测重复哈希并拒绝输入，避免静默冲突
+s1xJ9-DR4WdLZoKU2xo1Kw 序列化格式包含魔数与版本校验，解码阶段严格验证头部字段、长度边界与重映射值域
+3RRxKwLAEZLF2I4msNiy6w 提供 `PtrMphRef` 直接借用序列化字节，无需额外内存分配与对齐要求
+pc0WrRvWj5JjS4oDHwtCtg 纯安全 Rust 实现，零 `unsafe`
+d43qQInY_dId-WEfcYtS-g # 使用演示
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+1t93T_Ecog8mgXkYLINyVQ use ptr_mph::{PtrMph, PtrMphRef};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+Aoynu8vCOy5E7HWeXfsajA // 基于静态字符串键集合构建最小完美哈希表。
+gFD8V5sNoDzShJIJjJ10jw let key_li: Vec<String> = (0..1024).map(|i| format!("key-{i}")).collect();
+ebc8pLoq86BrQqeieJ3M_g let mph = PtrMph::from_keys(&key_li).expect("build ptr_mph");
+w6GTIAScVXgOIf5wn_ui1Q println!(
+C5Ywmug1L3x0S5sS8702iA "len={} bytes={} bits_per_key={:.2}",
+nV8QGLt90K2-HU--sek-HQ mph.len(),
+cGQQN3CeZyNWBGe5n3qGwg mph.bytes(),
+YEqJ_lBl4aEjYplG_GeDjA mph.bits_per_key()
+I767vG2Lqfd1jKESBr-Ckg // 验证每个键唯一映射到 0..len 内的槽位。
+DJfbk-VI_blsmQSIhOZeUw let mut seen = vec![false; key_li.len()];
+GUP1-U6IbmPEOCkvmzRFnA for key in &key_li {
+y-JSCO6VI9lv5pSvDR8Z0Q let idx = mph.index_key(key.as_bytes());
+WAUhok9vhN-FVJ-OqGPJGQ assert!(!seen[idx]);
+79EPRSZbx4nKI2QLtzP6Bw seen[idx] = true;
+pcs_E8BmTHmAZ1iyPf-11w // 使用 SIMD 批量混合查询索引。
+J4ELBU6QGi9T3Xde1zmcZQ let hash_li: Vec<u64> = (0..8).map(|i| ihash::hash64(key_li[i].as_bytes())).collect();
+Uq4glMGWcPh0Q_DeS7onvQ let mut out = [0usize; 8];
+cB5nhLbAKOs0UcZYHdx0YA mph.index_batch(&hash_li, &mut out);
+akt1IuTlrut_FNt44__qGQ println!("batch={out:?}");
+qVKU2P8njv97BYP34OIwzg // 直接从序列化字节构造零拷贝视图。
+dwWvt6gh2yjezEpNnunYEg let raw = mph.to_bytes();
+dDAObj-M4McXmTPL14BLwA let view = PtrMphRef::from_bytes(&raw).expect("decode zero-copy view");
+HQhgLBnclnAf8rwyuN-ZwQ assert_eq!(view.len(), mph.len());
+jHE2sCDicnB209sqs_coTg for (i, &hash) in hash_li.iter().enumerate() {
+jmjMjwvhFFbvv3tem7ZNTA assert_eq!(view.index_hash(hash), out[i]);
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # 接口说明
+S_VD_9mQFZ9dvY5so9bibg `PtrMph`：拥有底层存储的最小完美哈希表，提供 `from_hashes`、`from_keys`、`index_hash`、`index_key`、`index_batch`、`len`、`is_empty`、`bytes`、`bits_per_key`、`to_bytes`、`from_bytes`、`as_ref`
+XOF5mr-vCYJVP-xxCDP2kw `PtrMphRef`：基于序列化字节或 `PtrMph` 的零拷贝只读视图，提供 `from_bytes`、`index_hash`、`index_key`、`index_batch`、`len`、`is_empty`
+Iq7-uhSwIhO6DvgTs_-AmQ `Error`：构建与解码失败时返回的错误枚举，实现 `Display` 与 `core::error::Error`
+@README.md/en/35gHdHqiT0h-xYF3hhc6dw
+nSKfVSKb2AoKFTkbcZRyWw # ptr_mph
+Apog4-bjjs-3Dlnbjdia2A A PtrHash minimal perfect hashing library for static unique key sets, supporting `no_std` and zero-copy borrowed views. Uses [eliasfano](https://crates.io/crates/eliasfano) to compress overflow remappings, provides byte-key hashing via [ihash](https://crates.io/crates/ihash), and leverages [fearless_simd](https://crates.io/crates/fearless_simd) to accelerate batch hash mixing and bootstrap value computation.
+53OhWGycg4rYZYeqkrblhw Suitable for scenarios such as dictionary indexing, static routing tables, and read-only key-value snapshots that demand low memory footprint and constant-time lookups.
+Gg9tu7ev0fmbvOYk-7djzg ${ ./bench.md }
+_GojbSemJblchqyzfyB9cg # Features
+hYoIdv6ZGsSaJhp-VEAVwg Employs fixed-width bootstrap values with a 60/30 skewed binning strategy, placing large bins first and pairing them with bounded cuckoo eviction.
+UeBd8GZOH56st_pF5hIXRQ Overflow slots are encoded as a monotonically non-decreasing sequence via [eliasfano](https://crates.io/crates/eliasfano), supporting zero-copy borrowed queries.
+l4dHpLMiusIHyqAPUF5-5A Detects duplicate hashes at build time and rejects input to prevent silent collisions.
+s1xJ9-DR4WdLZoKU2xo1Kw The serialization format includes a magic number and version check; the decoding stage strictly validates header fields, length boundaries, and remapping value ranges.
+3RRxKwLAEZLF2I4msNiy6w Provides `PtrMphRef` to directly borrow serialized bytes with no extra memory allocation or alignment requirements.
+pc0WrRvWj5JjS4oDHwtCtg Purely safe Rust implementation with zero `unsafe` code.
+d43qQInY_dId-WEfcYtS-g # Usage Example
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+1t93T_Ecog8mgXkYLINyVQ use ptr_mph::{PtrMph, PtrMphRef};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+Aoynu8vCOy5E7HWeXfsajA // Build a minimal perfect hash table from a static set of string keys.
+gFD8V5sNoDzShJIJjJ10jw let key_li: Vec<String> = (0..1024).map(|i| format!("key-{i}")).collect();
+ebc8pLoq86BrQqeieJ3M_g let mph = PtrMph::from_keys(&key_li).expect("build ptr_mph");
+w6GTIAScVXgOIf5wn_ui1Q println!(
+C5Ywmug1L3x0S5sS8702iA "len={} bytes={} bits_per_key={:.2}",
+nV8QGLt90K2-HU--sek-HQ mph.len(),
+cGQQN3CeZyNWBGe5n3qGwg mph.bytes(),
+YEqJ_lBl4aEjYplG_GeDjA mph.bits_per_key()
+I767vG2Lqfd1jKESBr-Ckg // Verify that each key maps uniquely to a slot in 0..len.
+DJfbk-VI_blsmQSIhOZeUw let mut seen = vec![false; key_li.len()];
+GUP1-U6IbmPEOCkvmzRFnA for key in &key_li {
+y-JSCO6VI9lv5pSvDR8Z0Q let idx = mph.index_key(key.as_bytes());
+WAUhok9vhN-FVJ-OqGPJGQ assert!(!seen[idx]);
+79EPRSZbx4nKI2QLtzP6Bw seen[idx] = true;
+pcs_E8BmTHmAZ1iyPf-11w // Use SIMD to batch-mix query indices.
+J4ELBU6QGi9T3Xde1zmcZQ let hash_li: Vec<u64> = (0..8).map(|i| ihash::hash64(key_li[i].as_bytes())).collect();
+Uq4glMGWcPh0Q_DeS7onvQ let mut out = [0usize; 8];
+cB5nhLbAKOs0UcZYHdx0YA mph.index_batch(&hash_li, &mut out);
+akt1IuTlrut_FNt44__qGQ println!("batch={out:?}");
+qVKU2P8njv97BYP34OIwzg // Construct a zero-copy view directly from serialized bytes.
+dwWvt6gh2yjezEpNnunYEg let raw = mph.to_bytes();
+dDAObj-M4McXmTPL14BLwA let view = PtrMphRef::from_bytes(&raw).expect("decode zero-copy view");
+HQhgLBnclnAf8rwyuN-ZwQ assert_eq!(view.len(), mph.len());
+jHE2sCDicnB209sqs_coTg for (i, &hash) in hash_li.iter().enumerate() {
+jmjMjwvhFFbvv3tem7ZNTA assert_eq!(view.index_hash(hash), out[i]);
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # API Reference
+S_VD_9mQFZ9dvY5so9bibg `PtrMph`: A minimal perfect hash table that owns the underlying storage, providing `from_hashes`, `from_keys`, `index_hash`, `index_key`, `index_batch`, `len`, `is_empty`, `bytes`, `bits_per_key`, `to_bytes`, `from_bytes`, and `as_ref`.
+XOF5mr-vCYJVP-xxCDP2kw `PtrMphRef`: A zero-copy read-only view based on serialized bytes or a `PtrMph`, providing `from_bytes`, `index_hash`, `index_key`, `index_batch`, `len`, and `is_empty`.
+Iq7-uhSwIhO6DvgTs_-AmQ `Error`: An error enum returned on construction or decoding failures, implementing `Display` and `core::error::Error`.
+$0LuxglH7fQncyb5jtISmgA
+hSPAURM6WzjoR7hZLeSyMA # 性能评测
+csbjegoaiDMHDEh_xUpn-Q 评测环境为 Apple M2 Max，使用 `bench` 配置文件（开启全量链接时优化）实测，二十万键样本通过完整双射与向量/标量一致性校验。
+1Te26m7Lt4B3lCe_exsr_Q 空间占用：2.662 bits/key
+Yh1y2c9Qk6btJoeLdnY1gg 构建耗时：15.79 ms
+COsc7XkHHL-4JXRadFa-FA `index_hash` 单点查询：4.91 ns/op
+Nuui4495HNaIExy3Rfr51Q `PtrMphRef::index_hash` 零拷贝视图查询：4.05 ns/op
+idkS3Dp88ixfCUBZoGsuDA `index_batch` 向量批量查询：3.68 ns/op
+sa0ECP1U9m1GB2QuE0tR_A `index_batch` 标量批量查询：3.78 ns/op（加速 1.03 倍）
+@bench.md/en/0LuxglH7fQncyb5jtISmgA
+hSPAURM6WzjoR7hZLeSyMA # Performance Benchmarks
+csbjegoaiDMHDEh_xUpn-Q Measured on an Apple M2 Max using the `bench` profile (with full LTO enabled); a 200,000-key sample passed full bijection and vector/scalar consistency checks.
+1Te26m7Lt4B3lCe_exsr_Q Space usage: 2.662 bits/key
+Yh1y2c9Qk6btJoeLdnY1gg Build time: 15.79 ms
+COsc7XkHHL-4JXRadFa-FA `index_hash` point lookup: 4.91 ns/op
+Nuui4495HNaIExy3Rfr51Q `PtrMphRef::index_hash` zero-copy view lookup: 4.05 ns/op
+idkS3Dp88ixfCUBZoGsuDA `index_batch` vectorized batch lookup: 3.68 ns/op
+sa0ECP1U9m1GB2QuE0tR_A `index_batch` scalar batch lookup: 3.78 ns/op (1.03x speedup)

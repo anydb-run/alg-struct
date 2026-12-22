@@ -1,0 +1,68 @@
+$3dbxJ5No5efIsovC0A9UKQ
+aZM9nSo6oUwqtpGvSsfU4w # vec_dist
+e3WvIv0Flh1zft-nT7J5OQ 面向向量检索与数据库距离计算的跨平台向量化算子库，纯安全 Rust 实现并支持 `no_std`。借助 [fearless_simd](https://crates.io/crates/fearless_simd) 加速浮点与零拷贝小端字节切片距离核函数，并提供无矩阵快速沃尔什-阿达玛变换与一比特二值量化估计器。
+_GojbSemJblchqyzfyB9cg # 特性
+seFH-_0d7pLwZ-Xo8stXTQ 距离核函数：覆盖曼哈顿距离、平方欧氏距离、欧氏距离、内积、余弦距离与二范数，同时提供直接读取小端字节切片的零拷贝版本
+w4BBGWk-3yG4iJ2Eb4GuTQ 无矩阵正交旋转：`fwht_in_place` 使用向量化蝶形运算原地完成归一化快速沃尔什-阿达玛变换
+OopP7I8Vy6RUg0m7ZKjkRw 一比特二值量化：`BinaryQuantizer` 与 `BinaryCode` 结合确定性符号翻转与正交旋转压缩高维向量，提供内积与平方欧氏距离无偏估计
+XlNeY9lCf1N7B-rBTjLU4g 零 `unsafe` 实现，支持 `no_std` 加 `alloc`
+d43qQInY_dId-WEfcYtS-g # 使用演示
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+dPu0HY8i2umQwdmjUANljw use vec_dist::{BinaryQuantizer, cosine_f32, dot_f32, l2_sq_f32, l2_sq_f32_le};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+0lHB9ih4sDOTn9f9rugBOA let a = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+BPufI0xrZ5tqkZyKUuvSJA let b = [2.0f32, 1.0, 4.0, 3.0, 6.0, 5.0, 8.0, 7.0];
+Ph5b4rEkUZXZltd5Al839w let l2_sq = l2_sq_f32(&a, &b).expect("l2_sq");
+LuVPJWYlgMinX9ymOArwGQ let dot = dot_f32(&a, &b).expect("dot");
+62pOHh6ESmhyzmVb8lIQaA let cos = cosine_f32(&a, &b).expect("cosine");
+5Bkno3g7xNtOo-s4PKt3fQ let a_le: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
+7RL2V2psiSfWsepsd-06xg let b_le: Vec<u8> = b.iter().flat_map(|v| v.to_le_bytes()).collect();
+9r6okdTQISIsCn_g4WpaUQ let l2_sq_bytes = l2_sq_f32_le(&a_le, &b_le).expect("l2_sq_le");
+smKMBSJSob9RlE332vRZQg assert!((l2_sq - l2_sq_bytes).abs() < 1e-5);
+hJJN7WYML2ZmKTg6DysBkw // 基于无矩阵正交旋转的一比特二值量化估计。
+AYLDNVhOaXTkDBYO0B_RfA let quant = BinaryQuantizer::new(a.len(), 0x1234_5678).expect("quantizer");
+kaAmmN_d3HrCEETzQ4SLxQ let code = quant.encode(&b).expect("encode");
+m1AcT16DHYfOqe7C6562Uw let rot_q = quant.rotate(&a).expect("rotate query");
+jTZl_fx9YRGv2U_-DDhqUg let est_dot = quant.estimate_dot_rotated(&rot_q, &code).expect("estimate");
+hX_2iUCJSaEAZTSgAGi7wQ println!("l2_sq={l2_sq:.4} dot={dot:.4} est_dot={est_dot:.4} cos={cos:.6}");
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # 接口说明
+znm2-2m7am4rhHICNgmjYA `l1_f32`、`l2_sq_f32`、`l2_f32`、`dot_f32`、`cosine_f32`、`l2_norm_f32`：切片向量距离函数
+ARKaz_NPmzPwyK6rTMPYEw `l1_f32_le`、`l2_sq_f32_le`、`dot_f32_le`、`cosine_f32_le`、`l2_norm_f32_le`：小端原始字节切片零拷贝距离函数
+CwFVEXDzwKxxuOSuCt_Tfw `fwht_in_place`：原地归一化快速沃尔什-阿达玛变换
+fnjiUb4Xk4TX4KzRYbuKyw `BinaryQuantizer` 与 `BinaryCode`：一比特量化编码与估计接口
+iMJs05Y8taFNdHxHScCdRA `Error`：维度不匹配、字节长度非法与空向量错误枚举
+@README.md/en/3dbxJ5No5efIsovC0A9UKQ
+aZM9nSo6oUwqtpGvSsfU4w # vec_dist
+e3WvIv0Flh1zft-nT7J5OQ A cross-platform vectorized operator library for vector retrieval and database distance computation, implemented in safe Rust with `no_std` support. Leverages [fearless_simd](https://crates.io/crates/fearless_simd) to accelerate floating-point and zero-copy little-endian byte-slice distance kernels, and provides a matrix-free fast Walsh-Hadamard transform and one-bit binary quantization estimators.
+_GojbSemJblchqyzfyB9cg # Features
+seFH-_0d7pLwZ-Xo8stXTQ Distance kernels: covers Manhattan distance, squared Euclidean distance, Euclidean distance, dot product, cosine distance, and L2 norm, with zero-copy variants that read directly from little-endian byte slices
+w4BBGWk-3yG4iJ2Eb4GuTQ Matrix-free orthogonal rotation: `fwht_in_place` performs a normalized fast Walsh-Hadamard transform in place using vectorized butterfly operations
+OopP7I8Vy6RUg0m7ZKjkRw One-bit binary quantization: `BinaryQuantizer` paired with `BinaryCode` compresses high-dimensional vectors via deterministic sign flipping and orthogonal rotation, providing unbiased estimates of dot product and squared Euclidean distance
+XlNeY9lCf1N7B-rBTjLU4g Zero `unsafe` blocks; supports `no_std` with `alloc`
+d43qQInY_dId-WEfcYtS-g # Usage
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+dPu0HY8i2umQwdmjUANljw use vec_dist::{BinaryQuantizer, cosine_f32, dot_f32, l2_sq_f32, l2_sq_f32_le};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+0lHB9ih4sDOTn9f9rugBOA let a = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+BPufI0xrZ5tqkZyKUuvSJA let b = [2.0f32, 1.0, 4.0, 3.0, 6.0, 5.0, 8.0, 7.0];
+Ph5b4rEkUZXZltd5Al839w let l2_sq = l2_sq_f32(&a, &b).expect("l2_sq");
+LuVPJWYlgMinX9ymOArwGQ let dot = dot_f32(&a, &b).expect("dot");
+62pOHh6ESmhyzmVb8lIQaA let cos = cosine_f32(&a, &b).expect("cosine");
+5Bkno3g7xNtOo-s4PKt3fQ let a_le: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
+7RL2V2psiSfWsepsd-06xg let b_le: Vec<u8> = b.iter().flat_map(|v| v.to_le_bytes()).collect();
+9r6okdTQISIsCn_g4WpaUQ let l2_sq_bytes = l2_sq_f32_le(&a_le, &b_le).expect("l2_sq_le");
+smKMBSJSob9RlE332vRZQg assert!((l2_sq - l2_sq_bytes).abs() < 1e-5);
+hJJN7WYML2ZmKTg6DysBkw // One-bit binary quantization estimate based on a matrix-free orthogonal rotation.
+AYLDNVhOaXTkDBYO0B_RfA let quant = BinaryQuantizer::new(a.len(), 0x1234_5678).expect("quantizer");
+kaAmmN_d3HrCEETzQ4SLxQ let code = quant.encode(&b).expect("encode");
+m1AcT16DHYfOqe7C6562Uw let rot_q = quant.rotate(&a).expect("rotate query");
+jTZl_fx9YRGv2U_-DDhqUg let est_dot = quant.estimate_dot_rotated(&rot_q, &code).expect("estimate");
+hX_2iUCJSaEAZTSgAGi7wQ println!("l2_sq={l2_sq:.4} dot={dot:.4} est_dot={est_dot:.4} cos={cos:.6}");
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # API
+znm2-2m7am4rhHICNgmjYA `l1_f32`, `l2_sq_f32`, `l2_f32`, `dot_f32`, `cosine_f32`, `l2_norm_f32`: slice-based vector distance functions
+ARKaz_NPmzPwyK6rTMPYEw `l1_f32_le`, `l2_sq_f32_le`, `dot_f32_le`, `cosine_f32_le`, `l2_norm_f32_le`: zero-copy distance functions operating on little-endian raw byte slices
+CwFVEXDzwKxxuOSuCt_Tfw `fwht_in_place`: in-place normalized fast Walsh-Hadamard transform
+fnjiUb4Xk4TX4KzRYbuKyw `BinaryQuantizer` and `BinaryCode`: one-bit quantization encoding and estimation interfaces
+iMJs05Y8taFNdHxHScCdRA `Error`: error enum for dimension mismatch, invalid byte length, and empty vectors

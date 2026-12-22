@@ -1,0 +1,76 @@
+$XEXt7U7vnApj5u4tnr4VFg
+6MocUROknQJ9pN54cYzABQ # flat_ht
+yRKV_5IAL0MV36eeV7fJ_Q 面向数据库哈希连接、哈希聚合与去重算子的向量探测扁平哈希表库，纯安全 Rust 实现并支持 `no_std`。借助 [fearless_simd](https://crates.io/crates/fearless_simd) 一次并行匹配 16 个控制字节，结合 7 位指纹与 87.5% 最大负载因子提升缓存命中密度。
+_GojbSemJblchqyzfyB9cg # 特性
+0zdgCgJxJzhyuoq4XBc5JA 16 槽向量控制组：`match_byte` 并行过滤控制字节，一次缓存行读取即可排除绝大多数无效探测
+fKC2jaMjmkLCWgDDIcvUlw `FlatMultiMap`：内置嵌入式行链表，按不同哈希槽位统计负载，重复键倾斜不会触发无意义扩容，超出 32 位索引上限返回显式错误
+FHz5wrlNvSnJ6_BYBxIg0Q `FlatGroupTable`：为哈希聚合与去重分配连续稠密组号，键数据留在外部列式或内存池缓冲中无需复制
+XlNeY9lCf1N7B-rBTjLU4g 零 `unsafe` 实现，支持 `no_std` 加 `alloc`
+d43qQInY_dId-WEfcYtS-g # 使用演示
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+msYfrNLhU5dd_WqHhLr0aA use flat_ht::{FlatGroupTable, FlatMultiMap};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+QV74KIVi9HD-mbnRKi32TA // 哈希连接构建端多值映射，支持重复键与空值行。
+7ztMiOY3Ilmno6S36-eEWg let mut join_map = FlatMultiMap::new(4);
+owrjG6EXm2qs02QHhoSuzw join_map
+B75OovpSclLuLSgo-V09Wg .push_many(&[Some(101), None, Some(202), Some(101)])
+v1qRxFvwHSY_8BGsTq0mVw .expect("push_many");
+b5XXV7_SaGWT5A5S9_Z4IA let hits: Vec<u32> = join_map.probe(101).collect();
+okZttBsTI4IF6JAEWtcG7w assert_eq!(hits, vec![3, 0]);
+lGgfOK3R1bN-RG3rTW9agw // 哈希聚合与去重连续组号表。
+3F7yOFUgBLdILMOQNi1_eg let key_li = ["alpha", "beta", "alpha", "gamma"];
+AIcbgWZ-3BKtpEBnyYniVQ let mut distinct = Vec::new();
+UEOymCj8KdzZ-k4y9AHx5A let mut group_tab = FlatGroupTable::new(4);
+RAkQEfOSU1VnSgaXt00Neg for &k in &key_li {
+I02LzInred4DusOArOtgtA let h = k.bytes().fold(0u64, |acc, b| acc.wrapping_mul(131).wrapping_add(b as u64));
+_RtHmrsjh-dUdxN6jhLIqQ let (gid, inserted) = group_tab
+y863E6SWepMq6Hcjk4Aq6w .find_or_insert(h, |id| distinct[id as usize] == k)
+8sKYUdca9UB-3injGR5ySA .expect("find_or_insert");
+ElHusw1ybiykCnOjT_f1zQ if inserted {
+4y3mNBXbgim7vFU_dReO_w distinct.push(k);
+DG-7pYDfoOGNdzxUplIZ4g println!("key={k} gid={gid} inserted={inserted}");
+SEMflBG-JzCSLVlDBLMsCw assert_eq!(distinct, vec!["alpha", "beta", "gamma"]);
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # 接口说明
+n0a8CSQtG7qrSfWoRXyoSw `FlatMultiMap` 与 `ChainIter`：多值行链表哈希表与链式迭代器，提供 `push_many`、`lookup`、`probe`、`probe_batch`、`clear`、`release`
+0YNxkCAqC-hmW-XB59PfJw `FlatGroupTable`：稠密组号哈希表，提供 `find`、`find_or_insert`、`clear`
+_91HYQ6rNgqeMvkdtB0QHQ `match_byte`：16 字节控制组向量匹配函数
+DOOBzCDTgchrJoQ3hBZiTQ `Error`：索引超限错误枚举
+@README.md/en/XEXt7U7vnApj5u4tnr4VFg
+6MocUROknQJ9pN54cYzABQ # flat_ht
+yRKV_5IAL0MV36eeV7fJ_Q A vector-probing flat hash table library for database hash joins, hash aggregation, and deduplication operators, implemented in pure safe Rust and supporting `no_std`. Using [fearless_simd](https://crates.io/crates/fearless_simd) to match 16 control bytes in parallel at once, combined with 7-bit fingerprints and an 87.5% maximum load factor to improve cache-hit density.
+_GojbSemJblchqyzfyB9cg # Features
+0zdgCgJxJzhyuoq4XBc5JA 16-slot vector control group: `match_byte` filters control bytes in parallel, eliminating the vast majority of invalid probes with a single cache-line read
+fKC2jaMjmkLCWgDDIcvUlw `FlatMultiMap`: built-in embedded row linked list, tracks load per distinct hash slot, duplicate-key skew does not trigger pointless expansion, and returns an explicit error when exceeding the 32-bit index limit
+FHz5wrlNvSnJ6_BYBxIg0Q `FlatGroupTable`: assigns contiguous dense group IDs for hash aggregation and deduplication; key data remains in external columnar or memory-pool buffers without copying
+XlNeY9lCf1N7B-rBTjLU4g Zero `unsafe` implementation, supporting `no_std` plus `alloc`
+d43qQInY_dId-WEfcYtS-g # Usage Demo
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+msYfrNLhU5dd_WqHhLr0aA use flat_ht::{FlatGroupTable, FlatMultiMap};
+53yoarXKcgMFjPUtlkeeYw fn main() {
+QV74KIVi9HD-mbnRKi32TA // Multi-value mapping for the build side of hash joins, supporting duplicate keys and null rows.
+7ztMiOY3Ilmno6S36-eEWg let mut join_map = FlatMultiMap::new(4);
+owrjG6EXm2qs02QHhoSuzw join_map
+B75OovpSclLuLSgo-V09Wg .push_many(&[Some(101), None, Some(202), Some(101)])
+v1qRxFvwHSY_8BGsTq0mVw .expect("push_many");
+b5XXV7_SaGWT5A5S9_Z4IA let hits: Vec<u32> = join_map.probe(101).collect();
+okZttBsTI4IF6JAEWtcG7w assert_eq!(hits, vec![3, 0]);
+lGgfOK3R1bN-RG3rTW9agw // Contiguous group-number table for hash aggregation and deduplication.
+3F7yOFUgBLdILMOQNi1_eg let key_li = ["alpha", "beta", "alpha", "gamma"];
+AIcbgWZ-3BKtpEBnyYniVQ let mut distinct = Vec::new();
+UEOymCj8KdzZ-k4y9AHx5A let mut group_tab = FlatGroupTable::new(4);
+RAkQEfOSU1VnSgaXt00Neg for &k in &key_li {
+I02LzInred4DusOArOtgtA let h = k.bytes().fold(0u64, |acc, b| acc.wrapping_mul(131).wrapping_add(b as u64));
+_RtHmrsjh-dUdxN6jhLIqQ let (gid, inserted) = group_tab
+y863E6SWepMq6Hcjk4Aq6w .find_or_insert(h, |id| distinct[id as usize] == k)
+8sKYUdca9UB-3injGR5ySA .expect("find_or_insert");
+ElHusw1ybiykCnOjT_f1zQ if inserted {
+4y3mNBXbgim7vFU_dReO_w distinct.push(k);
+DG-7pYDfoOGNdzxUplIZ4g println!("key={k} gid={gid} inserted={inserted}");
+SEMflBG-JzCSLVlDBLMsCw assert_eq!(distinct, vec!["alpha", "beta", "gamma"]);
+j9puHgaNvpb1sY_XsgqlVw ```
+W5RoG9RiPq57Km0_NDO9cQ # API Description
+n0a8CSQtG7qrSfWoRXyoSw `FlatMultiMap` and `ChainIter`: multi-value row linked-list hash table and chained iterator, providing `push_many`, `lookup`, `probe`, `probe_batch`, `clear`, and `release`
+0YNxkCAqC-hmW-XB59PfJw `FlatGroupTable`: dense group-ID hash table, providing `find`, `find_or_insert`, and `clear`
+_91HYQ6rNgqeMvkdtB0QHQ `match_byte`: 16-byte control-group vector matching function
+DOOBzCDTgchrJoQ3hBZiTQ `Error`: index-limit-exceeded error enum

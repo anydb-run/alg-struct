@@ -1,0 +1,5 @@
+[![crates.io](https://img.shields.io/crates/v/loser_tree.svg)](https://crates.io/crates/loser_tree) [![docs.rs](https://img.shields.io/docsrs/loser_tree)](https://docs.rs/loser_tree) [![license](https://img.shields.io/badge/license-MulanPSL--2.0-blue.svg)](https://license.coscl.org.cn/MulanPSL2)
+
+[![English](https://fastly.jsdelivr.net/npm/@i18n.site/svg@2.2.2/en.svg)](https://atomgit.com/anydb/alg-struct/blob/main/loser_tree/i18n/en/README.md) [![简体中文](https://fastly.jsdelivr.net/npm/@i18n.site/svg@2.2.2/zh.svg)](https://atomgit.com/anydb/alg-struct/blob/main/loser_tree/i18n/zh/README.md)
+
+${ ./i18n/en/README.md }
