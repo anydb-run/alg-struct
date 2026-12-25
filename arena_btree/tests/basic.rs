@@ -16,9 +16,11 @@ impl Rng {
 }
 
 fn must_insert(tree: &mut ArenaBTree, key: &[u8], val: Option<&[u8]>) {
-  if let Err(err) = tree.try_insert(key, val) {
-    panic!("unexpected try_insert failure for key {key:?}: {err}");
-  }
+  assert_eq!(
+    tree.try_insert(key, val),
+    Ok(()),
+    "unexpected try_insert failure for key {key:?}"
+  );
 }
 
 fn collect_owned<'a>(
@@ -393,4 +395,76 @@ fn randomized_oracle_against_btreemap() {
     collect_owned(tree.range_iter(b"pfx/b", b"pfx/e", true)),
     oracle_range(&oracle, b"pfx/b", b"pfx/e", true)
   );
+}
+
+#[test]
+fn cascading_non_root_internal_split_triggers_full_root_split_height_4() {
+  let mut tree = ArenaBTree::with_capacity(2 * 1024 * 1024);
+
+  // Insert 137,281 strided ascending keys (stride 64) so height == 3 with a full 64-sep root.
+  let base_count = 137_281_u64;
+  for i in 0..base_count {
+    let key = (i * 64).to_be_bytes();
+    let val = [(i & 0xff) as u8];
+    must_insert(&mut tree, &key, Some(&val));
+  }
+  assert_eq!(tree.len(), base_count as usize);
+  assert_eq!(tree.height(), 3);
+
+  // Insert 2,520 keys inside the middle internal subtree [67_600 * 64 .. 67_640 * 64),
+  // forcing that non-root internal node to split and cascade into the full root -> height 4.
+  let mut burst_count = 0_usize;
+  for base in 67_600_u64..67_640_u64 {
+    for off in 1_u64..64_u64 {
+      let key = (base * 64 + off).to_be_bytes();
+      let val = [(off & 0xff) as u8];
+      must_insert(&mut tree, &key, Some(&val));
+      burst_count += 1;
+    }
+  }
+  assert_eq!(tree.len(), base_count as usize + burst_count);
+  assert!(tree.height() >= 4);
+
+  // Verify point lookups across left, split-middle, and right subtrees.
+  assert_eq!(
+    tree.get(&0_u64.to_be_bytes()),
+    Some(Some([0_u8].as_slice()))
+  );
+  assert_eq!(
+    tree.get(&(67_615_u64 * 64 + 17).to_be_bytes()),
+    Some(Some([17_u8].as_slice()))
+  );
+  assert_eq!(
+    tree.get(&((base_count - 1) * 64).to_be_bytes()),
+    Some(Some([((base_count - 1) & 0xff) as u8].as_slice()))
+  );
+
+  // Verify forward and reverse range scans across the middle split boundary remain strictly ordered.
+  let start = (67_595_u64 * 64).to_be_bytes();
+  let end = (67_645_u64 * 64).to_be_bytes();
+  let fwd: Vec<u64> = tree
+    .range_iter(&start, &end, false)
+    .map(|(k, _)| {
+      let Ok(arr) = <[u8; 8]>::try_from(k) else {
+        return 0;
+      };
+      u64::from_be_bytes(arr)
+    })
+    .collect();
+  let rev: Vec<u64> = tree
+    .range_iter(&start, &end, true)
+    .map(|(k, _)| {
+      let Ok(arr) = <[u8; 8]>::try_from(k) else {
+        return 0;
+      };
+      u64::from_be_bytes(arr)
+    })
+    .collect();
+
+  let expected_range_len = 50 + burst_count;
+  assert_eq!(fwd.len(), expected_range_len);
+  assert!(fwd.windows(2).all(|w| w[0] < w[1]));
+  let mut rev_reversed = rev;
+  rev_reversed.reverse();
+  assert_eq!(fwd, rev_reversed);
 }

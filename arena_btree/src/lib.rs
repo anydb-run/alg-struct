@@ -131,6 +131,12 @@ impl ArenaBTree {
     self.len == 0
   }
 
+  /// Returns the current height of the B+tree (`0` when empty).
+  #[inline]
+  pub fn height(&self) -> u32 {
+    self.height
+  }
+
   /// Returns unreachable arena bytes left behind by value overwrites and tombstones in `O(1)`.
   #[inline]
   pub fn dead_bytes(&self) -> usize {
@@ -184,10 +190,7 @@ impl ArenaBTree {
       return Ok(());
     }
 
-    let mut stack = [(0usize, 0usize); MAX_STACK_DEPTH];
-    let mut stack_len = 0usize;
-    let mut spill = Vec::new();
-    let leaf_idx = self.locate_leaf_with_path(key, &mut stack, &mut stack_len, &mut spill);
+    let leaf_idx = self.locate_leaf(key);
 
     match self.leaves[leaf_idx].search(&self.arena, key) {
       Ok(slot_idx) => {
@@ -231,7 +234,7 @@ impl ArenaBTree {
           }
 
           self.len += 1;
-          self.propagate_split(right_idx, sep, &stack[..stack_len], &spill);
+          self.propagate_leaf_split(key, right_idx, sep);
         } else {
           let new_cap = self.leaves[leaf_idx].heap_bytes();
           self.node_heap_bytes = self.node_heap_bytes - old_cap + new_cap;
@@ -466,6 +469,28 @@ impl ArenaBTree {
       level -= 1;
     }
     node as usize
+  }
+
+  #[cold]
+  fn propagate_leaf_split(&mut self, key: &[u8], right_idx: u32, sep: KeySlice) {
+    if self.height == 1 {
+      let new_root = InternalNode {
+        seps: vec![sep],
+        children: vec![self.root, right_idx],
+      };
+      let new_root_idx = self.internals.len() as u32;
+      self.node_heap_bytes += new_root.heap_bytes();
+      self.internals.push(new_root);
+      self.root = new_root_idx;
+      self.height = 2;
+      return;
+    }
+
+    let mut stack = [(0usize, 0usize); MAX_STACK_DEPTH];
+    let mut stack_len = 0usize;
+    let mut spill = Vec::new();
+    let _ = self.locate_leaf_with_path(key, &mut stack, &mut stack_len, &mut spill);
+    self.propagate_split(right_idx, sep, &stack[..stack_len], &spill);
   }
 
   fn propagate_split(
