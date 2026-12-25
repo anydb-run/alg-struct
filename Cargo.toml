@@ -7,7 +7,9 @@ members = [
   "byte_ancestor",
   "eliasfano",
   "flat_ht",
+  "jsonb_doc",
   "loser_tree",
+  "posting_shard",
   "prefix_block",
   "ptr_mph",
   "vec_dist"
