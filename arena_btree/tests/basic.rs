@@ -50,6 +50,7 @@ fn empty_table_behavior() {
   let empty = ArenaBTree::new();
   assert!(empty.is_empty());
   assert_eq!(empty.len(), 0);
+  assert_eq!(empty.dead_bytes(), 0);
   assert_eq!(empty.get(b""), None);
   assert_eq!(empty.get(b"alpha"), None);
 
@@ -66,10 +67,12 @@ fn empty_table_behavior() {
     assert_eq!(r3.next(), None);
   }
 
-  let prealloc = ArenaBTree::with_capacity(256);
+  let mut prealloc = ArenaBTree::with_capacity(256);
   assert!(prealloc.is_empty());
   assert_eq!(prealloc.len(), 0);
   assert!(prealloc.memory_bytes() >= 256);
+  prealloc.compact();
+  assert_eq!(prealloc.dead_bytes(), 0);
 
   let def = ArenaBTree::default();
   assert!(def.is_empty());
@@ -81,6 +84,7 @@ fn empty_key_and_empty_value() {
   must_insert(&mut tree, b"", Some(b""));
   assert!(!tree.is_empty());
   assert_eq!(tree.len(), 1);
+  assert_eq!(tree.dead_bytes(), 0);
   assert_eq!(tree.get(b""), Some(Some(b"".as_slice())));
   assert_eq!(tree.get(b"a"), None);
 
@@ -117,6 +121,7 @@ fn shared_prefix_keys_and_leaf_splits() {
   }
 
   assert_eq!(tree.len(), 600);
+  assert_eq!(tree.dead_bytes(), 0);
   for (k, v) in &oracle {
     assert_eq!(tree.get(k), Some(v.as_deref()));
   }
@@ -155,35 +160,41 @@ fn shared_prefix_exceeding_u16_max() {
 }
 
 #[test]
-fn tombstones_and_overwrites() {
+fn tombstones_and_dead_bytes_accounting() {
   let mut tree = ArenaBTree::new();
 
-  // Direct tombstone insert.
+  // Direct tombstone insert leaves zero dead bytes.
   must_insert(&mut tree, b"k1", None);
   assert_eq!(tree.len(), 1);
+  assert_eq!(tree.dead_bytes(), 0);
   assert_eq!(tree.get(b"k1"), Some(None));
 
-  // Live insert then tombstone overwrite.
+  // Live insert then tombstone overwrite records the retired value length as dead bytes.
   must_insert(&mut tree, b"k2", Some(b"live-value"));
   assert_eq!(tree.len(), 2);
-  assert_eq!(tree.get(b"k2"), Some(Some(b"live-value".as_slice())));
+  assert_eq!(tree.dead_bytes(), 0);
 
   must_insert(&mut tree, b"k2", None);
   assert_eq!(tree.len(), 2);
+  assert_eq!(tree.dead_bytes(), b"live-value".len());
   assert_eq!(tree.get(b"k2"), Some(None));
 
-  // Repeated tombstone overwrite does not allocate arena capacity.
+  // Repeated tombstone overwrite does not allocate arena capacity or add dead bytes.
   let mem_before = tree.memory_bytes();
   for _ in 0..512 {
     must_insert(&mut tree, b"k2", None);
   }
   assert_eq!(tree.memory_bytes(), mem_before);
+  assert_eq!(tree.dead_bytes(), b"live-value".len());
 
-  // Revive tombstone with a new value.
+  // Revive tombstone with a new value, then compact to reclaim dead bytes.
   must_insert(&mut tree, b"k2", Some(b"revived"));
   assert_eq!(tree.len(), 2);
   assert_eq!(tree.get(b"k2"), Some(Some(b"revived".as_slice())));
+  assert_eq!(tree.dead_bytes(), b"live-value".len());
 
+  tree.compact();
+  assert_eq!(tree.dead_bytes(), 0);
   assert_eq!(
     collect_owned(tree.iter()),
     vec![
@@ -201,25 +212,29 @@ fn inplace_shorter_and_equal_value_overwrite() {
   must_insert(&mut tree, b"z", Some(b"neighbor-z"));
 
   let initial_mem = tree.memory_bytes();
+  assert_eq!(tree.dead_bytes(), 0);
 
-  // Repeating equal-length overwrites reuses the slot without growing the arena.
+  // Repeating equal-length overwrites reuses the slot without growing the arena or dead bytes.
   for step in 0..5_000_u32 {
     let byte = (step % 250) as u8;
     let buf = [byte; 512];
     must_insert(&mut tree, b"m", Some(&buf));
   }
   assert_eq!(tree.memory_bytes(), initial_mem);
+  assert_eq!(tree.dead_bytes(), 0);
 
-  // Shorter overwrite also stays in place and preserves neighboring entries.
+  // Shorter overwrite stays in place, preserves neighbors, and accounts the unused tail as dead.
   must_insert(&mut tree, b"m", Some(b"short"));
   assert_eq!(tree.memory_bytes(), initial_mem);
+  assert_eq!(tree.dead_bytes(), 512 - 5);
   assert_eq!(tree.get(b"a"), Some(Some(b"neighbor-a".as_slice())));
   assert_eq!(tree.get(b"m"), Some(Some(b"short".as_slice())));
   assert_eq!(tree.get(b"z"), Some(Some(b"neighbor-z".as_slice())));
 
-  // Growing beyond the shortened current slot allocates a new arena slice.
+  // Growing beyond the shortened current slot allocates a new arena slice and retires 5 bytes.
   must_insert(&mut tree, b"m", Some(&[b'y'; 128]));
   assert_eq!(tree.get(b"m"), Some(Some([b'y'; 128].as_slice())));
+  assert_eq!(tree.dead_bytes(), 512);
   assert_eq!(tree.len(), 3);
 }
 
@@ -275,6 +290,68 @@ fn forward_and_reverse_range_scan_boundaries() {
   assert!(it.next().is_some());
   assert_eq!(it.next(), None);
   assert_eq!(it.next(), None);
+}
+
+#[test]
+fn multi_level_btree_splits_and_compaction() {
+  let mut rng = Rng(0x243f_6a88_85a3_08d3);
+  let mut tree = ArenaBTree::new();
+  let mut oracle = BTreeMap::new();
+
+  // 12,000 scrambled keys trigger >180 leaves and height >= 3 internal splits.
+  let mut order: Vec<usize> = (0..12_000).collect();
+  for i in (1..order.len()).rev() {
+    let j = (rng.next_u64() as usize) % (i + 1);
+    order.swap(i, j);
+  }
+
+  for idx in order {
+    let k = format!("row/{idx:06}").into_bytes();
+    let v = vec![b'a' + ((idx % 26) as u8); 16 + (idx % 32)];
+    must_insert(&mut tree, &k, Some(&v));
+    oracle.insert(k, Some(v));
+  }
+  assert_eq!(tree.len(), 12_000);
+
+  // Overwrite 4,000 entries (growing, shrinking, and tombstoning) to accumulate dead bytes.
+  for idx in (0..12_000).step_by(3) {
+    let k = format!("row/{idx:06}").into_bytes();
+    let v = if idx % 6 == 0 {
+      None
+    } else {
+      Some(vec![b'Z'; 64])
+    };
+    must_insert(&mut tree, &k, v.as_deref());
+    oracle.insert(k, v);
+  }
+  assert!(tree.dead_bytes() > 0);
+  let mem_before_compact = tree.memory_bytes();
+
+  // Clone before compact and ensure independent mutation keeps accurate accounting.
+  let mut cloned = tree.clone();
+  must_insert(&mut cloned, b"row/999999", Some(b"extra"));
+  assert_eq!(cloned.len(), 12_001);
+  assert_eq!(tree.len(), 12_000);
+
+  tree.compact();
+  assert_eq!(tree.dead_bytes(), 0);
+  assert!(tree.memory_bytes() < mem_before_compact);
+
+  // Insert post-compaction keys to verify the rebuilt B+tree splits cleanly.
+  for idx in 12_000..12_500 {
+    let k = format!("row/{idx:06}").into_bytes();
+    let v = b"post-compact".to_vec();
+    must_insert(&mut tree, &k, Some(&v));
+    oracle.insert(k, Some(v));
+  }
+
+  let expected_all: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+    oracle.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+  assert_eq!(collect_owned(tree.iter()), expected_all);
+  assert_eq!(
+    collect_owned(tree.range_iter(b"row/003000", b"row/009500", true)),
+    oracle_range(&oracle, b"row/003000", b"row/009500", true)
+  );
 }
 
 #[test]

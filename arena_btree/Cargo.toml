@@ -1,8 +1,8 @@
 [package]
 name = "arena_btree"
 homepage = "https://atomgit.com/anydb/alg-struct/blob/main/arena_btree/README.md"
-description = "Compact byte-arena ordered key-value B-tree with leaf prefix compression and zero-copy range iterators"
-keywords = ["btree", "arena", "ordered-map", "prefix-compression", "no-std"]
+description = "Contiguous byte-arena ordered key-value B+tree with LCP-accelerated leaf search and arena compaction"
+keywords = ["btree", "arena", "ordered-map", "lcp", "no-std"]
 categories = ["data-structures", "algorithms", "no-std"]
 version = "0.1.0"
 edition.workspace = true
