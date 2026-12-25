@@ -69,22 +69,15 @@ impl<'a> EliasFanoRef<'a> {
     let (idx_chunks, idx_rem) = idx_li[..count].as_chunks::<4>();
     let (out_chunks, out_rem) = out[..count].as_chunks_mut::<4>();
 
-    for (idxs, dst) in idx_chunks.iter().zip(out_chunks.iter_mut()) {
-      let mut hi_arr = [0u64; 4];
-      let mut lo_arr = [0u64; 4];
-      let mut valid = [false; 4];
-      for k in 0..4 {
-        let idx = idxs[k];
-        if idx < self.len {
-          let pos = self.select1(idx);
-          hi_arr[k] = (pos - idx) as u64;
-          lo_arr[k] = lower_get(self.lower, idx, self.low_bit);
-          valid[k] = true;
+    if !idx_chunks.is_empty() {
+      if self.low_bit == 0 || self.low_bit == 64 {
+        for (idxs, dst) in idx_chunks.iter().zip(out_chunks.iter_mut()) {
+          for k in 0..4 {
+            dst[k] = self.get(idxs[k]);
+          }
         }
-      }
-      let vals = simd::combine_u64x4(&hi_arr, &lo_arr, self.low_bit);
-      for k in 0..4 {
-        dst[k] = if valid[k] { Some(vals[k]) } else { None };
+      } else {
+        simd::get_batch_chunks(self, idx_chunks, out_chunks);
       }
     }
 
@@ -257,7 +250,7 @@ impl<'a> EliasFanoRef<'a> {
   }
 
   #[inline(always)]
-  fn select1(&self, idx: usize) -> usize {
+  pub(crate) fn select1(&self, idx: usize) -> usize {
     let sample_idx = idx / SELECT_STRIDE;
     let pos = self.select_index.get(sample_idx) as usize;
     let rem = idx % SELECT_STRIDE;

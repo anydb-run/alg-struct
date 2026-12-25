@@ -16,37 +16,85 @@ use codec::{
   pack_lower, safe_shr, select_sample_count, validate_and_parse,
 };
 pub use error::Error;
+use simd::ENCODE_BATCH;
 pub use view::{EliasFanoRef, Iter};
 
-const ENCODE_BATCH: usize = 64;
+struct EncodeState {
+  len: usize,
+  low_bit: u8,
+  mask: u64,
+  lower: Vec<u64>,
+  upper: Vec<u64>,
+  select_index: Vec<u64>,
+  bit_pos: usize,
+  idx: usize,
+}
 
-mod sealed {
-  pub trait UintWord: Copy {
-    fn into_u64(self) -> u64;
-    fn as_u64_slice(slice: &[Self]) -> Option<&[u64]>;
+impl EncodeState {
+  fn new(len: usize, max_val: u64) -> Result<Self, Error> {
+    let low_bit = calc_low_bit(max_val, len);
+    let mask = low_mask(low_bit);
+    let max_high = safe_shr(max_val, low_bit);
+
+    let lower_words = lower_word_count(len as u64, low_bit)?;
+    let upper_bits = len
+      .checked_add(usize::try_from(max_high).map_err(|_| Error::InvalidLayout)?)
+      .ok_or(Error::InvalidLayout)?;
+    let upper_words = upper_bits.div_ceil(64);
+    let select_len = select_sample_count(len);
+
+    Ok(Self {
+      len,
+      low_bit,
+      mask,
+      lower: vec![0u64; lower_words],
+      upper: vec![0u64; upper_words],
+      select_index: vec![0u64; select_len],
+      bit_pos: 0,
+      idx: 0,
+    })
   }
 
-  impl UintWord for u64 {
-    #[inline(always)]
-    fn into_u64(self) -> u64 {
-      self
-    }
-
-    #[inline(always)]
-    fn as_u64_slice(slice: &[Self]) -> Option<&[u64]> {
-      Some(slice)
+  #[inline(always)]
+  fn push_u64_batch(&mut self, lo_slice: &[u64], hi_slice: &[u64]) {
+    let low_bit_usize = self.low_bit as usize;
+    for (&lo, &hi) in lo_slice.iter().zip(hi_slice.iter()) {
+      pack_lower(&mut self.lower, &mut self.bit_pos, lo, low_bit_usize);
+      let pos = self.idx + (hi as usize);
+      self.upper[pos >> 6] |= 1u64 << (pos & 63);
+      if (self.idx & (SELECT_STRIDE - 1)) == 0 {
+        self.select_index[self.idx / SELECT_STRIDE] = pos as u64;
+      }
+      self.idx += 1;
     }
   }
 
-  impl UintWord for u32 {
-    #[inline(always)]
-    fn into_u64(self) -> u64 {
-      u64::from(self)
+  #[inline(always)]
+  fn push_u32_batch(&mut self, lo_slice: &[u32], hi_slice: &[u32]) {
+    let low_bit_usize = self.low_bit as usize;
+    for (&lo, &hi) in lo_slice.iter().zip(hi_slice.iter()) {
+      pack_lower(
+        &mut self.lower,
+        &mut self.bit_pos,
+        u64::from(lo),
+        low_bit_usize,
+      );
+      let pos = self.idx + (hi as usize);
+      self.upper[pos >> 6] |= 1u64 << (pos & 63);
+      if (self.idx & (SELECT_STRIDE - 1)) == 0 {
+        self.select_index[self.idx / SELECT_STRIDE] = pos as u64;
+      }
+      self.idx += 1;
     }
+  }
 
-    #[inline(always)]
-    fn as_u64_slice(_slice: &[Self]) -> Option<&[u64]> {
-      None
+  fn finish(self) -> EliasFano {
+    EliasFano {
+      len: self.len,
+      low_bit: self.low_bit,
+      lower: self.lower,
+      upper: self.upper,
+      select_index: self.select_index,
     }
   }
 }
@@ -62,114 +110,114 @@ pub struct EliasFano {
 }
 
 impl EliasFano {
+  #[inline]
+  fn empty() -> Self {
+    Self {
+      len: 0,
+      low_bit: 0,
+      lower: Vec::new(),
+      upper: Vec::new(),
+      select_index: Vec::new(),
+    }
+  }
+
   /// Encodes a non-decreasing sequence using `fearless_simd` batch splitting.
   pub fn from_sorted(val_li: &[u64]) -> Result<Self, Error> {
-    Self::build::<u64, true>(val_li)
+    if val_li.is_empty() {
+      return Ok(Self::empty());
+    }
+    for pair in val_li.windows(2) {
+      if pair[1] < pair[0] {
+        return Err(Error::NotSorted);
+      }
+    }
+
+    let max_val = val_li[val_li.len() - 1];
+    let mut state = EncodeState::new(val_li.len(), max_val)?;
+    let low_bit = state.low_bit;
+    let mask = state.mask;
+    if max_val <= u64::from(u32::MAX) && low_bit < 32 {
+      simd::encode_u64_as_u32(val_li, low_bit, mask as u32, |lo, hi| {
+        state.push_u32_batch(lo, hi);
+      });
+    } else {
+      simd::encode_u64(val_li, low_bit, mask, |lo, hi| {
+        state.push_u64_batch(lo, hi);
+      });
+    }
+    Ok(state.finish())
   }
 
   /// Encodes a non-decreasing `u32` sequence without an intermediate heap `Vec<u64>`.
   pub fn from_sorted_u32(val_li: &[u32]) -> Result<Self, Error> {
-    Self::build::<u32, true>(val_li)
+    if val_li.is_empty() {
+      return Ok(Self::empty());
+    }
+    for pair in val_li.windows(2) {
+      if pair[1] < pair[0] {
+        return Err(Error::NotSorted);
+      }
+    }
+
+    let max_val = u64::from(val_li[val_li.len() - 1]);
+    let mut state = EncodeState::new(val_li.len(), max_val)?;
+    let low_bit = state.low_bit;
+    let mask = state.mask;
+    if low_bit < 32 {
+      simd::encode_u32(val_li, low_bit, mask as u32, |lo, hi| {
+        state.push_u32_batch(lo, hi);
+      });
+    } else {
+      let mut lo_buf = [0u64; ENCODE_BATCH];
+      let mut hi_buf = [0u64; ENCODE_BATCH];
+      for chunk in val_li.chunks(ENCODE_BATCH) {
+        let n = chunk.len();
+        for ((&v, lo_dst), hi_dst) in chunk
+          .iter()
+          .zip(lo_buf[..n].iter_mut())
+          .zip(hi_buf[..n].iter_mut())
+        {
+          let v64 = u64::from(v);
+          *lo_dst = v64 & mask;
+          *hi_dst = safe_shr(v64, low_bit);
+        }
+        state.push_u64_batch(&lo_buf[..n], &hi_buf[..n]);
+      }
+    }
+    Ok(state.finish())
   }
 
   /// Scalar reference encoder used for parity checks and benchmarks.
   #[doc(hidden)]
   pub fn from_sorted_scalar(val_li: &[u64]) -> Result<Self, Error> {
-    Self::build::<u64, false>(val_li)
-  }
-
-  fn build<T: sealed::UintWord, const USE_SIMD: bool>(val_li: &[T]) -> Result<Self, Error> {
     if val_li.is_empty() {
-      return Ok(Self {
-        len: 0,
-        low_bit: 0,
-        lower: Vec::new(),
-        upper: Vec::new(),
-        select_index: Vec::new(),
-      });
+      return Ok(Self::empty());
     }
-
     for pair in val_li.windows(2) {
-      if pair[1].into_u64() < pair[0].into_u64() {
+      if pair[1] < pair[0] {
         return Err(Error::NotSorted);
       }
     }
 
-    let len = val_li.len();
-    let max_val = val_li[len - 1].into_u64();
-    let low_bit = calc_low_bit(max_val, len);
-    let mask = low_mask(low_bit);
-    let max_high = safe_shr(max_val, low_bit);
-
-    let lower_words = lower_word_count(len as u64, low_bit)?;
-    let upper_bits = len
-      .checked_add(usize::try_from(max_high).map_err(|_| Error::InvalidLayout)?)
-      .ok_or(Error::InvalidLayout)?;
-    let upper_words = upper_bits.div_ceil(64);
-    let select_len = select_sample_count(len);
-
-    let mut lower = vec![0u64; lower_words];
-    let mut upper = vec![0u64; upper_words];
-    let mut select_index = vec![0u64; select_len];
-
+    let max_val = val_li[val_li.len() - 1];
+    let mut state = EncodeState::new(val_li.len(), max_val)?;
+    let low_bit = state.low_bit;
+    let mask = state.mask;
     let mut lo_buf = [0u64; ENCODE_BATCH];
     let mut hi_buf = [0u64; ENCODE_BATCH];
-    let mut u64_buf = [0u64; ENCODE_BATCH];
-    let mut bit_pos = 0usize;
-    let mut idx = 0usize;
-    let use_u32 = max_val <= (u32::MAX as u64) && low_bit < 32;
-    let low_bit_usize = low_bit as usize;
-
     for chunk in val_li.chunks(ENCODE_BATCH) {
       let n = chunk.len();
-      let lo_slice = &mut lo_buf[..n];
-      let hi_slice = &mut hi_buf[..n];
-
-      if USE_SIMD {
-        let u64_chunk: &[u64] = match T::as_u64_slice(chunk) {
-          Some(slice) => slice,
-          None => {
-            for (dst, &src) in u64_buf[..n].iter_mut().zip(chunk.iter()) {
-              *dst = src.into_u64();
-            }
-            &u64_buf[..n]
-          }
-        };
-        if use_u32 {
-          simd::split_lo_hi_u32(u64_chunk, low_bit, mask as u32, lo_slice, hi_slice);
-        } else {
-          simd::split_lo_hi_u64(u64_chunk, low_bit, mask, lo_slice, hi_slice);
-        }
-      } else {
-        for ((&v, lo_dst), hi_dst) in chunk
-          .iter()
-          .zip(lo_slice.iter_mut())
-          .zip(hi_slice.iter_mut())
-        {
-          let v = v.into_u64();
-          *lo_dst = v & mask;
-          *hi_dst = safe_shr(v, low_bit);
-        }
+      for ((&v, lo_dst), hi_dst) in chunk
+        .iter()
+        .zip(lo_buf[..n].iter_mut())
+        .zip(hi_buf[..n].iter_mut())
+      {
+        *lo_dst = v & mask;
+        *hi_dst = safe_shr(v, low_bit);
       }
-
-      for j in 0..n {
-        pack_lower(&mut lower, &mut bit_pos, lo_slice[j], low_bit_usize);
-        let pos = idx + (hi_slice[j] as usize);
-        upper[pos >> 6] |= 1u64 << (pos & 63);
-        if (idx & (SELECT_STRIDE - 1)) == 0 {
-          select_index[idx / SELECT_STRIDE] = pos as u64;
-        }
-        idx += 1;
-      }
+      state.push_u64_batch(&lo_buf[..n], &hi_buf[..n]);
     }
-
-    Ok(Self {
-      len,
-      low_bit,
-      lower,
-      upper,
-      select_index,
-    })
+    Ok(state.finish())
   }
 
   /// Returns the number of encoded elements.

@@ -296,6 +296,7 @@ fn from_sorted_u32_matches_u64_and_rejects_non_sorted() {
   let mut cases: Vec<Vec<u32>> = vec![
     vec![],
     vec![0],
+    vec![u32::MAX],
     vec![0; 130],
     vec![0, u32::MAX / 2, u32::MAX - 1, u32::MAX],
   ];
@@ -315,5 +316,12 @@ fn from_sorted_u32_matches_u64_and_rejects_non_sorted() {
     assert_eq!(ef_u32.to_bytes(), ef_u64.to_bytes());
     let decoded: Vec<u64> = ef_u32.iter().collect();
     assert_eq!(decoded, src_u64);
+
+    let idx_li: Vec<usize> = (0..=src_u32.len() + 2).step_by(3).collect();
+    let mut out_u32 = vec![None; idx_li.len()];
+    let mut out_scalar = vec![None; idx_li.len()];
+    ef_u32.get_batch(&idx_li, &mut out_u32);
+    ef_u32.get_batch_scalar(&idx_li, &mut out_scalar);
+    assert_eq!(out_u32, out_scalar);
   }
 }
