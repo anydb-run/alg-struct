@@ -3,6 +3,7 @@ cargo-features = ["panic-immediate-abort"]
 [workspace]
 resolver = "3"
 members = [
+  "arena_btree",
   "byte_ancestor",
   "eliasfano",
   "flat_ht",
