@@ -14,8 +14,11 @@ pub type ScanEntry<'a> = (&'a [u8], &'a [u8]);
 ///
 /// Holds no lifetime reference into the block, allowing callers to pair a decoded block
 /// and its cursor state inside one struct while advancing sequentially without re-seeking.
+/// Always call [`Block::start_scan`] or [`BlockRef::start_scan`] before calling `next_from`,
+/// and re-initialize with `start_scan` if `next_from` returns an `Err`.
 #[derive(Debug, Clone, Default)]
 pub struct ScanState {
+  initialized: bool,
   entry_idx: usize,
   entry_cnt: usize,
   next_off: usize,
@@ -24,37 +27,79 @@ pub struct ScanState {
 }
 
 #[inline]
-fn init_scan(data_len: usize, entry_cnt: usize, state: &mut ScanState) {
+fn init_scan(block: BlockRef<'_>, state: &mut ScanState) {
+  state.initialized = true;
   state.entry_idx = 0;
-  state.entry_cnt = entry_cnt;
+  state.entry_cnt = block.len();
   state.next_off = 0;
-  state.data_len = data_len;
+  state.data_len = block.data.len();
   state.key_buf.clear();
 }
 
 #[inline]
-fn scan_next<'a>(
-  data: &'a [u8],
-  entry_n: usize,
-  restart_interval: usize,
-  state: &'a mut ScanState,
-) -> Result<Option<ScanEntry<'a>>, Error> {
+fn invalidate_scan(state: &mut ScanState) {
+  state.initialized = false;
+  state.entry_idx = 0;
+  state.entry_cnt = 0;
+  state.next_off = 0;
+  state.data_len = 0;
+  state.key_buf.clear();
+}
+
+#[inline]
+fn scan_next<'a, 's>(
+  block: BlockRef<'a>,
+  state: &'s mut ScanState,
+) -> Result<Option<ScanEntry<'s>>, Error>
+where
+  'a: 's,
+{
+  if !state.initialized {
+    return Err(Error::InvalidLayout);
+  }
+  if state.entry_cnt != block.len() || state.data_len != block.data.len() {
+    invalidate_scan(state);
+    return Err(Error::InvalidLayout);
+  }
   if state.entry_idx >= state.entry_cnt {
     return Ok(None);
   }
-  if state.entry_cnt != entry_n || state.data_len > data.len() {
-    return Err(Error::Truncated);
-  }
-  let slice = &data[..state.data_len];
-  let entry = decode_entry(slice, state.next_off)?;
-  if entry.shared_len > state.key_buf.len() {
+
+  let interval = block.restart_interval() as usize;
+  let group_idx = state.entry_idx / interval;
+  let cur_off = state.next_off;
+  let is_restart = state.entry_idx.is_multiple_of(interval);
+
+  let Some(group_end) = block.group_end(group_idx) else {
+    invalidate_scan(state);
+    return Err(Error::InvalidLayout);
+  };
+  if is_restart && block.restarts.get(group_idx) != Some(cur_off) {
+    invalidate_scan(state);
     return Err(Error::CorruptEntry);
   }
-  if (state.entry_idx == 0 || state.entry_idx.is_multiple_of(restart_interval.max(1)))
-    && entry.shared_len != 0
-  {
+
+  let entry = match decode_entry(block.data, cur_off) {
+    Ok(entry) => entry,
+    Err(err) => {
+      invalidate_scan(state);
+      return Err(err);
+    }
+  };
+  if is_restart {
+    if entry.shared_len != 0 || entry.next_offset > group_end {
+      invalidate_scan(state);
+      return Err(Error::CorruptEntry);
+    }
+  } else if entry.next_offset > group_end || entry.shared_len > state.key_buf.len() {
+    invalidate_scan(state);
     return Err(Error::CorruptEntry);
   }
+  if state.entry_idx + 1 == state.entry_cnt && entry.next_offset != block.data.len() {
+    invalidate_scan(state);
+    return Err(Error::CorruptEntry);
+  }
+
   state.key_buf.truncate(entry.shared_len);
   state.key_buf.extend_from_slice(entry.suffix);
   state.next_off = entry.next_offset;
@@ -66,18 +111,13 @@ impl Block {
   /// Initializes `state` at entry `0` for `O(1)` sequential scanning via [`Self::next_from`].
   #[inline]
   pub fn start_scan(&self, state: &mut ScanState) {
-    init_scan(self.data_slice().len(), self.len(), state);
+    init_scan(self.as_ref(), state);
   }
 
   /// Advances `state` by one entry in amortized `O(1)` without re-seeking restart points.
   #[inline]
   pub fn next_from<'a>(&'a self, state: &'a mut ScanState) -> Result<Option<ScanEntry<'a>>, Error> {
-    scan_next(
-      self.data_slice(),
-      self.len(),
-      self.restart_interval() as usize,
-      state,
-    )
+    scan_next(self.as_ref(), state)
   }
 }
 
@@ -85,17 +125,12 @@ impl<'a> BlockRef<'a> {
   /// Initializes `state` at entry `0` for `O(1)` sequential scanning via [`Self::next_from`].
   #[inline]
   pub fn start_scan(&self, state: &mut ScanState) {
-    init_scan(self.data.len(), self.len(), state);
+    init_scan(*self, state);
   }
 
   /// Advances `state` by one entry in amortized `O(1)` without re-seeking restart points.
   #[inline]
   pub fn next_from<'s>(&'s self, state: &'s mut ScanState) -> Result<Option<ScanEntry<'s>>, Error> {
-    scan_next(
-      self.data,
-      self.len(),
-      self.restart_interval() as usize,
-      state,
-    )
+    scan_next(*self, state)
   }
 }
