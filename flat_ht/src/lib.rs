@@ -15,5 +15,5 @@ mod simd;
 
 pub use error::Error;
 pub use group::FlatGroupTable;
-pub use multi::{CHAIN_END, ChainIter, FlatMultiMap};
+pub use multi::{CHAIN_END, ChainCursor, ChainIter, FlatMultiMap};
 pub use simd::{match_byte, match_byte_scalar};

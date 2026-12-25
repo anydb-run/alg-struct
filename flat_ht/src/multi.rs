@@ -1,6 +1,7 @@
 //! SwissTable 16-slot SIMD multi-map with intrusive row chains for SQL hash joins.
 
 use alloc::{vec, vec::Vec};
+use core::mem::size_of;
 
 use crate::{
   error::Error,
@@ -71,7 +72,7 @@ impl FlatMultiMap {
     self.growth_left = (self.slot_li.len() * 7) / 8;
   }
 
-  /// Releases all heap allocations immediately.
+  /// Releases all heap allocations immediately. Subsequent pushes re-allocate transparently.
   pub fn release(&mut self) {
     self.ctrl_li = Vec::new();
     self.slot_li = Vec::new();
@@ -79,6 +80,25 @@ impl FlatMultiMap {
     self.group_mask = 0;
     self.occupied_cnt = 0;
     self.growth_left = 0;
+  }
+
+  /// Returns current heap capacity in bytes occupied by control groups, slots, and row links.
+  #[inline]
+  pub fn heap_bytes(&self) -> usize {
+    self.ctrl_li.capacity() * size_of::<[u8; GROUP_WIDTH]>()
+      + self.slot_li.capacity() * size_of::<MultiSlot>()
+      + self.next_li.capacity() * size_of::<u32>()
+  }
+
+  /// Estimates heap capacity in bytes required by [`Self::new`].
+  #[inline]
+  pub fn estimate_heap_bytes(row_hint: usize) -> usize {
+    let min_slots = row_hint.saturating_mul(8) / 7 + 1;
+    let groups = min_slots.div_ceil(GROUP_WIDTH).next_power_of_two().max(1);
+    let cap = groups * GROUP_WIDTH;
+    groups * size_of::<[u8; GROUP_WIDTH]>()
+      + cap * size_of::<MultiSlot>()
+      + row_hint * size_of::<u32>()
   }
 
   /// Total number of build rows appended (including `None` null-key rows).
@@ -189,10 +209,36 @@ impl FlatMultiMap {
   /// Iterates over every row index chained under `hash`.
   #[inline]
   pub fn probe(&self, hash: u64) -> ChainIter<'_> {
+    self.chain_from(self.lookup(hash).unwrap_or(CHAIN_END))
+  }
+
+  /// Resumes iterating a row chain starting from `head` (or empty when `CHAIN_END`).
+  #[inline]
+  pub fn chain_from(&self, head: u32) -> ChainIter<'_> {
     ChainIter {
       next_li: &self.next_li,
-      cur: self.lookup(hash).unwrap_or(CHAIN_END),
+      cur: if (head as usize) < self.next_li.len() {
+        head
+      } else {
+        CHAIN_END
+      },
     }
+  }
+
+  /// Returns a detached cross-batch cursor positioned at the first matching row for `hash`.
+  #[inline]
+  pub fn chain_cursor(&self, hash: u64) -> ChainCursor {
+    ChainCursor::from_head(self.lookup(hash))
+  }
+
+  /// Advances a single row link without holding an immutable borrow across batches.
+  #[inline]
+  pub fn next_row(&self, row_id: u32) -> Option<u32> {
+    self
+      .next_li
+      .get(row_id as usize)
+      .copied()
+      .filter(|&next| next != CHAIN_END)
   }
 
   /// Resolves the head row index for the common prefix of `hash_li` and `out`.
@@ -255,6 +301,60 @@ impl Iterator for ChainIter<'_> {
     }
     let row = self.cur;
     self.cur = self.next_li[row as usize];
+    Some(row)
+  }
+}
+
+/// Lifetime-free cursor for resuming intrusive row-chain scans across output batches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainCursor {
+  cur: u32,
+}
+
+impl ChainCursor {
+  /// Returns an exhausted cursor.
+  #[inline]
+  pub const fn empty() -> Self {
+    Self { cur: CHAIN_END }
+  }
+
+  /// Constructs a cursor from an optional head row index returned by [`FlatMultiMap::lookup`].
+  #[inline]
+  pub const fn from_head(head: Option<u32>) -> Self {
+    match head {
+      Some(cur) => Self { cur },
+      None => Self { cur: CHAIN_END },
+    }
+  }
+
+  /// Returns `true` when no further rows remain on this chain.
+  #[inline]
+  pub const fn is_done(&self) -> bool {
+    self.cur == CHAIN_END
+  }
+
+  /// Peeks the next unread row index without advancing the cursor.
+  #[inline]
+  pub const fn current(&self) -> Option<u32> {
+    if self.cur == CHAIN_END {
+      None
+    } else {
+      Some(self.cur)
+    }
+  }
+
+  /// Yields the current row index from `map` and advances to its successor.
+  #[inline]
+  pub fn next_in(&mut self, map: &FlatMultiMap) -> Option<u32> {
+    if self.cur == CHAIN_END {
+      return None;
+    }
+    let row = self.cur;
+    if row as usize >= map.len() {
+      self.cur = CHAIN_END;
+      return None;
+    }
+    self.cur = map.next_row(row).unwrap_or(CHAIN_END);
     Some(row)
   }
 }

@@ -1,6 +1,7 @@
 //! SwissTable 16-slot SIMD group table for SQL hash aggregation and `DISTINCT`.
 
 use alloc::{vec, vec::Vec};
+use core::mem::size_of;
 
 use crate::{
   error::Error,
@@ -61,6 +62,31 @@ impl FlatGroupTable {
     self.slot_li.fill(EMPTY_SLOT);
     self.len = 0;
     self.growth_left = (self.slot_li.len() * 7) / 8;
+  }
+
+  /// Releases all heap allocations immediately. Subsequent inserts re-allocate transparently.
+  pub fn release(&mut self) {
+    self.ctrl_li = Vec::new();
+    self.slot_li = Vec::new();
+    self.group_mask = 0;
+    self.len = 0;
+    self.growth_left = 0;
+  }
+
+  /// Returns current heap capacity in bytes occupied by control groups and slots.
+  #[inline]
+  pub fn heap_bytes(&self) -> usize {
+    self.ctrl_li.capacity() * size_of::<[u8; GROUP_WIDTH]>()
+      + self.slot_li.capacity() * size_of::<GroupSlot>()
+  }
+
+  /// Estimates heap capacity in bytes required by [`Self::new`].
+  #[inline]
+  pub fn estimate_heap_bytes(group_hint: usize) -> usize {
+    let min_slots = group_hint.saturating_mul(8) / 7 + 1;
+    let groups = min_slots.div_ceil(GROUP_WIDTH).next_power_of_two().max(1);
+    let cap = groups * GROUP_WIDTH;
+    groups * size_of::<[u8; GROUP_WIDTH]>() + cap * size_of::<GroupSlot>()
   }
 
   /// Number of distinct groups registered.
