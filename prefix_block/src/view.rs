@@ -346,7 +346,7 @@ impl<'a> BlockRef<'a> {
     let span_ok = if bounds.must_exhaust_group {
       next_offset == bounds.group_end
     } else {
-      next_offset <= bounds.group_end
+      next_offset < bounds.group_end
     };
     if next_offset > self.data.len() || !shared_ok || !span_ok {
       return Err(Error::CorruptEntry);
@@ -433,9 +433,6 @@ impl<'a> BlockRef<'a> {
     let step_limit = max_step.min(group_rem);
 
     for step in 0..step_limit {
-      if pos >= group_end {
-        break;
-      }
       let must_exhaust_group = step + 1 == step_limit;
       let entry = self
         .decode_group_entry(EntryBounds {

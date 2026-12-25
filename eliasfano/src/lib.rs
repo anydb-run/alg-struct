@@ -20,6 +20,37 @@ pub use view::{EliasFanoRef, Iter};
 
 const ENCODE_BATCH: usize = 64;
 
+mod sealed {
+  pub trait UintWord: Copy {
+    fn into_u64(self) -> u64;
+    fn as_u64_slice(slice: &[Self]) -> Option<&[u64]>;
+  }
+
+  impl UintWord for u64 {
+    #[inline(always)]
+    fn into_u64(self) -> u64 {
+      self
+    }
+
+    #[inline(always)]
+    fn as_u64_slice(slice: &[Self]) -> Option<&[u64]> {
+      Some(slice)
+    }
+  }
+
+  impl UintWord for u32 {
+    #[inline(always)]
+    fn into_u64(self) -> u64 {
+      u64::from(self)
+    }
+
+    #[inline(always)]
+    fn as_u64_slice(_slice: &[Self]) -> Option<&[u64]> {
+      None
+    }
+  }
+}
+
 /// Owned Elias-Fano succinct representation of a non-decreasing `u64` sequence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EliasFano {
@@ -33,67 +64,21 @@ pub struct EliasFano {
 impl EliasFano {
   /// Encodes a non-decreasing sequence using `fearless_simd` batch splitting.
   pub fn from_sorted(val_li: &[u64]) -> Result<Self, Error> {
-    Self::build::<true>(val_li)
+    Self::build::<u64, true>(val_li)
   }
 
-  /// Encodes a non-decreasing `u32` sequence without failing, clamping any non-monotonic drop.
-  pub fn from_monotone_u32(val_li: &[u32]) -> Self {
-    if val_li.is_empty() {
-      return Self {
-        len: 0,
-        low_bit: 0,
-        lower: Vec::new(),
-        upper: Vec::new(),
-        select_index: Vec::new(),
-      };
-    }
-
-    let len = val_li.len();
-    let max_val = val_li.iter().copied().max().unwrap_or(0) as u64;
-    let low_bit = calc_low_bit(max_val, len);
-    let mask = low_mask(low_bit);
-    let max_high = safe_shr(max_val, low_bit);
-
-    let lower_bits = (len as u64).saturating_mul(low_bit as u64);
-    let lower_words = lower_bits.div_ceil(64) as usize;
-    let upper_bits = len.saturating_add(max_high as usize);
-    let upper_words = upper_bits.div_ceil(64);
-    let select_len = select_sample_count(len);
-
-    let mut lower = vec![0u64; lower_words];
-    let mut upper = vec![0u64; upper_words];
-    let mut select_index = vec![0u64; select_len];
-
-    let mut bit_pos = 0usize;
-    let mut prev = 0u64;
-    let low_bit_usize = low_bit as usize;
-    for (idx, &raw) in val_li.iter().enumerate() {
-      let v = (raw as u64).max(prev);
-      prev = v;
-      pack_lower(&mut lower, &mut bit_pos, v & mask, low_bit_usize);
-      let pos = idx + (safe_shr(v, low_bit) as usize);
-      upper[pos >> 6] |= 1u64 << (pos & 63);
-      if (idx & (SELECT_STRIDE - 1)) == 0 {
-        select_index[idx / SELECT_STRIDE] = pos as u64;
-      }
-    }
-
-    Self {
-      len,
-      low_bit,
-      lower,
-      upper,
-      select_index,
-    }
+  /// Encodes a non-decreasing `u32` sequence without an intermediate heap `Vec<u64>`.
+  pub fn from_sorted_u32(val_li: &[u32]) -> Result<Self, Error> {
+    Self::build::<u32, true>(val_li)
   }
 
   /// Scalar reference encoder used for parity checks and benchmarks.
   #[doc(hidden)]
   pub fn from_sorted_scalar(val_li: &[u64]) -> Result<Self, Error> {
-    Self::build::<false>(val_li)
+    Self::build::<u64, false>(val_li)
   }
 
-  fn build<const USE_SIMD: bool>(val_li: &[u64]) -> Result<Self, Error> {
+  fn build<T: sealed::UintWord, const USE_SIMD: bool>(val_li: &[T]) -> Result<Self, Error> {
     if val_li.is_empty() {
       return Ok(Self {
         len: 0,
@@ -105,13 +90,13 @@ impl EliasFano {
     }
 
     for pair in val_li.windows(2) {
-      if pair[1] < pair[0] {
+      if pair[1].into_u64() < pair[0].into_u64() {
         return Err(Error::NotSorted);
       }
     }
 
     let len = val_li.len();
-    let max_val = val_li[len - 1];
+    let max_val = val_li[len - 1].into_u64();
     let low_bit = calc_low_bit(max_val, len);
     let mask = low_mask(low_bit);
     let max_high = safe_shr(max_val, low_bit);
@@ -129,6 +114,7 @@ impl EliasFano {
 
     let mut lo_buf = [0u64; ENCODE_BATCH];
     let mut hi_buf = [0u64; ENCODE_BATCH];
+    let mut u64_buf = [0u64; ENCODE_BATCH];
     let mut bit_pos = 0usize;
     let mut idx = 0usize;
     let use_u32 = max_val <= (u32::MAX as u64) && low_bit < 32;
@@ -140,10 +126,19 @@ impl EliasFano {
       let hi_slice = &mut hi_buf[..n];
 
       if USE_SIMD {
+        let u64_chunk: &[u64] = match T::as_u64_slice(chunk) {
+          Some(slice) => slice,
+          None => {
+            for (dst, &src) in u64_buf[..n].iter_mut().zip(chunk.iter()) {
+              *dst = src.into_u64();
+            }
+            &u64_buf[..n]
+          }
+        };
         if use_u32 {
-          simd::split_lo_hi_u32(chunk, low_bit, mask as u32, lo_slice, hi_slice);
+          simd::split_lo_hi_u32(u64_chunk, low_bit, mask as u32, lo_slice, hi_slice);
         } else {
-          simd::split_lo_hi_u64(chunk, low_bit, mask, lo_slice, hi_slice);
+          simd::split_lo_hi_u64(u64_chunk, low_bit, mask, lo_slice, hi_slice);
         }
       } else {
         for ((&v, lo_dst), hi_dst) in chunk
@@ -151,6 +146,7 @@ impl EliasFano {
           .zip(lo_slice.iter_mut())
           .zip(hi_slice.iter_mut())
         {
+          let v = v.into_u64();
           *lo_dst = v & mask;
           *hi_dst = safe_shr(v, low_bit);
         }

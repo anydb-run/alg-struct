@@ -140,7 +140,8 @@ impl BlockBuilder {
       }
       (r_len, FLAG_U16_RESTARTS)
     } else {
-      let ef = EliasFano::from_monotone_u32(&self.restart_li);
+      let ef = EliasFano::from_sorted_u32(&self.restart_li)
+        .expect("BlockBuilder restart offsets must be non-decreasing");
       let ef_len = ef.bytes();
       out.reserve(self.data.len() + ef_len + FOOTER_LEN);
       out.extend_from_slice(&self.data);

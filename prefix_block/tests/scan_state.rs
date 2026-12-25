@@ -326,6 +326,63 @@ fn all_read_paths_uniformly_reject_restart_overflow_misalignment_and_trailing_by
   assert!(!trailing_blk.seek(b"solo-k").valid());
   assert!(!trailing_blk.iter().valid());
 
+  // 4. Restart entry exhausts group_end (`entry0.next_offset == restarts[1]`): all 5 paths reject immediately.
+  let mut r_swallow_b = BlockBuilder::with_restart_interval(2);
+  r_swallow_b.push(b"grp/00", b"val-00").unwrap();
+  r_swallow_b.push(b"grp/01", b"val-01").unwrap();
+  r_swallow_b.push(b"grp/02", b"val-02").unwrap();
+  let mut r_swallow_raw = r_swallow_b.finish();
+  assert_eq!(r_swallow_raw[2], 6);
+  // entry0 header (3B) + "grp/00" (6B) + "val-00" (6B) = 15B; entry1 (10B) ends at 25 == restarts[1].
+  // Setting entry0 val_len = 16 gives entry0.next_offset = 3 + 6 + 16 = 25 == restarts[1].
+  r_swallow_raw[2] = 16;
+  let r_swallow_blk = Block::from_bytes(r_swallow_raw.into_boxed_slice()).unwrap();
+  assert_eq!(r_swallow_blk.get(b"grp/00"), None);
+  assert_eq!(r_swallow_blk.get(b"grp/01"), None);
+  assert_eq!(r_swallow_blk.lower_bound(b"grp/00"), None);
+  assert_eq!(r_swallow_blk.lower_bound(b"grp/01"), None);
+  assert!(!r_swallow_blk.seek(b"grp/00").valid());
+  assert!(!r_swallow_blk.seek(b"grp/01").valid());
+  assert!(!r_swallow_blk.iter().valid());
+  r_swallow_blk.start_scan(&mut st);
+  assert_eq!(r_swallow_blk.next_from(&mut st), Err(Error::CorruptEntry));
+  assert_eq!(r_swallow_blk.next_from(&mut st), Err(Error::InvalidLayout));
+
+  // 5. Non-last mid-group entry in interval=3 exhausts group_end (`entry1.next_offset == restarts[1]`):
+  // lower_bound must reject instead of skipping to group 1, and iter/scan reject entry1 immediately.
+  let mut mid_swallow_b = BlockBuilder::with_restart_interval(3);
+  mid_swallow_b.push(b"grp/00", b"val-00").unwrap();
+  mid_swallow_b.push(b"grp/01", b"val-01").unwrap();
+  mid_swallow_b.push(b"grp/02", b"val-02").unwrap();
+  mid_swallow_b.push(b"grp/03", b"val-03").unwrap();
+  let mut mid_swallow_raw = mid_swallow_b.finish();
+  let e0_size = 3 + 6 + 6;
+  // entry1 at offset 15: header(3B) + suffix("1", 1B) + val("val-01", 6B) = 10B; entry2 = 10B -> restarts[1]=35.
+  // Setting entry1 val_len = 16 gives entry1.next_offset = 15 + 3 + 1 + 16 = 35 == restarts[1].
+  assert_eq!(mid_swallow_raw[e0_size + 2], 6);
+  mid_swallow_raw[e0_size + 2] = 16;
+  let mid_swallow_blk = Block::from_bytes(mid_swallow_raw.into_boxed_slice()).unwrap();
+  assert_eq!(mid_swallow_blk.get(b"grp/01"), None);
+  assert_eq!(mid_swallow_blk.get(b"grp/02"), None);
+  assert_eq!(mid_swallow_blk.lower_bound(b"grp/01"), None);
+  assert_eq!(mid_swallow_blk.lower_bound(b"grp/02"), None);
+  assert!(!mid_swallow_blk.seek(b"grp/01").valid());
+  assert!(!mid_swallow_blk.seek(b"grp/02").valid());
+  let mut mid_cur = mid_swallow_blk.iter();
+  assert!(mid_cur.valid());
+  assert!(!mid_cur.advance());
+  assert!(!mid_cur.valid());
+  mid_swallow_blk.start_scan(&mut st);
+  assert_eq!(
+    mid_swallow_blk.next_from(&mut st).unwrap(),
+    Some((b"grp/00".as_slice(), b"val-00".as_slice()))
+  );
+  assert_eq!(mid_swallow_blk.next_from(&mut st), Err(Error::CorruptEntry));
+  assert_eq!(
+    mid_swallow_blk.next_from(&mut st),
+    Err(Error::InvalidLayout)
+  );
+
   // Clean start_scan recovers from prior error state.
   let mut ok_b = BlockBuilder::new();
   ok_b.push(b"ok", b"yes").unwrap();

@@ -12,9 +12,8 @@ use crate::{
 #[inline(always)]
 fn fwht_stage_ge4<S: Simd>(simd: S, data: &mut [f32], half: usize) {
   let step = half * 2;
-  let mut base = 0usize;
-  while base < data.len() {
-    let (left, right) = data[base..base + step].split_at_mut(half);
+  for chunk in data.chunks_exact_mut(step) {
+    let (left, right) = chunk.split_at_mut(half);
     let (l4, _) = left.as_chunks_mut::<4>();
     let (r4, _) = right.as_chunks_mut::<4>();
     for (cl, cr) in l4.iter_mut().zip(r4.iter_mut()) {
@@ -23,47 +22,62 @@ fn fwht_stage_ge4<S: Simd>(simd: S, data: &mut [f32], half: usize) {
       (vl + vr).store_array(cl);
       (vl - vr).store_array(cr);
     }
-    base += step;
+  }
+}
+
+#[inline(always)]
+fn fwht_stages_ge4<S: Simd>(simd: S, data: &mut [f32], mut half: usize) {
+  let n = data.len();
+  while half < n {
+    fwht_stage_ge4(simd, data, half);
+    half *= 2;
   }
 }
 
 /// Applies the normalized orthogonal Fast Walsh-Hadamard Transform in place.
 ///
-/// `data.len()` must be a power of two (caller pads shorter vectors with zeros).
-/// Because the normalized transform is symmetric and involutive, applying it
-/// twice recovers the original vector up to floating-point rounding.
-pub fn fwht_in_place(data: &mut [f32]) {
+/// `data.len()` must be a non-zero power of two (caller pads shorter vectors
+/// with zeros). Because the normalized transform is symmetric and involutive,
+/// applying it twice recovers the original vector up to floating-point rounding.
+pub fn fwht_in_place(data: &mut [f32]) -> Result<(), Error> {
   let n = data.len();
-  debug_assert!(n.is_power_of_two());
-  if n <= 1 {
-    return;
+  if n == 0 {
+    return Err(Error::EmptyVector);
+  }
+  if !n.is_power_of_two() {
+    return Err(Error::DimensionMismatch {
+      left: n.next_power_of_two(),
+      right: n,
+    });
+  }
+  if n == 1 {
+    return Ok(());
   }
   let mut half = 1usize;
   while half < 4 && half < n {
     let step = half * 2;
-    let mut base = 0usize;
-    while base < n {
-      for i in 0..half {
-        let u = data[base + i];
-        let v = data[base + i + half];
-        data[base + i] = u + v;
-        data[base + i + half] = u - v;
+    for chunk in data.chunks_exact_mut(step) {
+      let (left, right) = chunk.split_at_mut(half);
+      for (u_slot, v_slot) in left.iter_mut().zip(right.iter_mut()) {
+        let u = *u_slot;
+        let v = *v_slot;
+        *u_slot = u + v;
+        *v_slot = u - v;
       }
-      base += step;
     }
     half *= 2;
   }
 
-  let level = simd_level();
-  while half < n {
-    dispatch!(level, simd => fwht_stage_ge4(simd, data, half));
-    half *= 2;
+  if half < n {
+    let level = simd_level();
+    dispatch!(level, simd => fwht_stages_ge4(simd, data, half));
   }
 
   let inv_sqrt = 1.0f32 / libm_sqrt_f32(n as f32);
   for x in data {
     *x *= inv_sqrt;
   }
+  Ok(())
 }
 
 #[inline]
@@ -161,7 +175,7 @@ impl BinaryQuantizer {
     for ((dst, &val), &sgn) in buf.iter_mut().zip(vec_in.iter()).zip(self.sign_li.iter()) {
       *dst = val * sgn;
     }
-    fwht_in_place(&mut buf);
+    fwht_in_place(&mut buf)?;
     Ok(buf)
   }
 
@@ -202,6 +216,13 @@ impl BinaryQuantizer {
       return Err(Error::DimensionMismatch {
         left: self.padded_dim,
         right: rot_query.len(),
+      });
+    }
+    let expected_words = self.padded_dim.div_ceil(64);
+    if code.bit_li.len() != expected_words {
+      return Err(Error::DimensionMismatch {
+        left: expected_words,
+        right: code.bit_li.len(),
       });
     }
     if code.norm == 0.0 || code.cos_factor == 0.0 {

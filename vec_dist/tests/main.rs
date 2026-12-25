@@ -1,7 +1,7 @@
 use vec_dist::{
-  BinaryQuantizer, Error, cosine_f32, cosine_f32_le, dot_f32, dot_f32_le, dot_f32_scalar,
-  fwht_in_place, l1_f32, l1_f32_le, l2_f32, l2_norm_f32, l2_norm_f32_le, l2_sq_f32, l2_sq_f32_le,
-  l2_sq_f32_scalar,
+  BinaryCode, BinaryQuantizer, Error, cosine_f32, cosine_f32_le, dot_f32, dot_f32_le,
+  dot_f32_scalar, fwht_in_place, l1_f32, l1_f32_le, l2_f32, l2_norm_f32, l2_norm_f32_le, l2_sq_f32,
+  l2_sq_f32_le, l2_sq_f32_scalar,
 };
 
 struct Rng(u64);
@@ -69,8 +69,8 @@ fn fwht_involution_and_binary_quantizer_correlation() {
   let mut rng = Rng(0x1319_8A2E_0370_7344);
   let orig: Vec<f32> = (0..64).map(|_| rng.next_f32()).collect();
   let mut buf = orig.clone();
-  fwht_in_place(&mut buf);
-  fwht_in_place(&mut buf);
+  fwht_in_place(&mut buf).unwrap();
+  fwht_in_place(&mut buf).unwrap();
   for (&a, &b) in orig.iter().zip(buf.iter()) {
     assert!((a - b).abs() < 1e-4);
   }
@@ -104,4 +104,88 @@ fn fwht_involution_and_binary_quantizer_correlation() {
   }
   let corr = cov / (ve * vq).sqrt();
   assert!(corr > 0.7, "expected correlation > 0.7, got {corr}");
+}
+
+#[test]
+fn fwht_rejects_empty_and_non_power_of_two() {
+  assert_eq!(fwht_in_place(&mut []), Err(Error::EmptyVector));
+  for len in [3usize, 5, 6, 7, 9, 12] {
+    let mut buf = vec![1.0f32; len];
+    assert_eq!(
+      fwht_in_place(&mut buf),
+      Err(Error::DimensionMismatch {
+        left: len.next_power_of_two(),
+        right: len,
+      })
+    );
+  }
+
+  let mut single = [42.5f32];
+  assert_eq!(fwht_in_place(&mut single), Ok(()));
+  assert_eq!(single, [42.5f32]);
+
+  for len in [2usize, 4, 8, 16] {
+    let orig: Vec<f32> = (0..len).map(|i| (i as f32) - 1.5).collect();
+    let mut buf = orig.clone();
+    assert_eq!(fwht_in_place(&mut buf), Ok(()));
+    assert_eq!(fwht_in_place(&mut buf), Ok(()));
+    for (&a, &b) in orig.iter().zip(buf.iter()) {
+      assert!((a - b).abs() < 1e-5);
+    }
+  }
+}
+
+#[test]
+fn estimate_rejects_invalid_binary_code_words() {
+  let quant = BinaryQuantizer::new(8, 1).unwrap();
+  let rot = vec![1.0f32; 8];
+  let empty_code = BinaryCode {
+    bit_li: vec![],
+    norm: 1.0,
+    cos_factor: 0.5,
+  };
+  assert_eq!(
+    quant.estimate_dot_rotated(&rot, &empty_code),
+    Err(Error::DimensionMismatch { left: 1, right: 0 })
+  );
+  assert_eq!(
+    quant.estimate_l2_sq_rotated(&rot, 8.0, &empty_code),
+    Err(Error::DimensionMismatch { left: 1, right: 0 })
+  );
+
+  let quant128 = BinaryQuantizer::new(128, 7).unwrap();
+  let rot128 = vec![0.5f32; 128];
+  let short_code = BinaryCode {
+    bit_li: vec![0u64],
+    norm: 1.0,
+    cos_factor: 0.5,
+  };
+  assert_eq!(
+    quant128.estimate_dot_rotated(&rot128, &short_code),
+    Err(Error::DimensionMismatch { left: 2, right: 1 })
+  );
+  assert_eq!(
+    quant128.estimate_l2_sq_rotated(&rot128, 32.0, &short_code),
+    Err(Error::DimensionMismatch { left: 2, right: 1 })
+  );
+
+  let zero_norm_short = BinaryCode {
+    bit_li: vec![0u64],
+    norm: 0.0,
+    cos_factor: 0.0,
+  };
+  assert_eq!(
+    quant128.estimate_dot_rotated(&rot128, &zero_norm_short),
+    Err(Error::DimensionMismatch { left: 2, right: 1 })
+  );
+
+  let long_code = BinaryCode {
+    bit_li: vec![0u64; 3],
+    norm: 1.0,
+    cos_factor: 0.5,
+  };
+  assert_eq!(
+    quant128.estimate_dot_rotated(&rot128, &long_code),
+    Err(Error::DimensionMismatch { left: 2, right: 3 })
+  );
 }

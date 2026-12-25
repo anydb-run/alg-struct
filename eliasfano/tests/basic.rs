@@ -279,3 +279,41 @@ fn empty_header_invariants() {
     Some(Error::InvalidLayout)
   );
 }
+
+#[test]
+fn from_sorted_u32_matches_u64_and_rejects_non_sorted() {
+  assert_eq!(EliasFano::from_sorted_u32(&[1, 0]), Err(Error::NotSorted));
+  assert_eq!(
+    EliasFano::from_sorted_u32(&[0, 5, 5, 4, 10]),
+    Err(Error::NotSorted)
+  );
+  assert_eq!(
+    EliasFano::from_sorted_u32(&[u32::MAX, u32::MAX - 1]),
+    Err(Error::NotSorted)
+  );
+
+  // Exercise empty, SIMD chunk boundaries (8 / 64), flat duplicates, and wide u32 jumps.
+  let mut cases: Vec<Vec<u32>> = vec![
+    vec![],
+    vec![0],
+    vec![0; 130],
+    vec![0, u32::MAX / 2, u32::MAX - 1, u32::MAX],
+  ];
+  for len in [7_u32, 8, 9, 63, 64, 65, 130, 513] {
+    cases.push((0..len).map(|i| i * 4).collect());
+    cases.push((0..len).map(|i| i.saturating_mul(8_388_607)).collect());
+  }
+
+  for src_u32 in cases {
+    let src_u64: Vec<u64> = src_u32.iter().copied().map(u64::from).collect();
+    let ef_u32 = EliasFano::from_sorted_u32(&src_u32).expect("from_sorted_u32");
+    let ef_u64 = EliasFano::from_sorted(&src_u64).expect("from_sorted");
+    let ef_scalar = EliasFano::from_sorted_scalar(&src_u64).expect("from_sorted_scalar");
+
+    assert_eq!(ef_u32, ef_u64);
+    assert_eq!(ef_u32, ef_scalar);
+    assert_eq!(ef_u32.to_bytes(), ef_u64.to_bytes());
+    let decoded: Vec<u64> = ef_u32.iter().collect();
+    assert_eq!(decoded, src_u64);
+  }
+}
