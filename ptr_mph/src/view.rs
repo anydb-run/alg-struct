@@ -6,7 +6,7 @@ use ihash::hash64;
 use crate::{
   codec::validate_and_parse,
   error::Error,
-  hash::{BucketFn, mix64, reduce_slot, slot_of},
+  hash::{BucketFn, mix64, slot_of},
   simd,
 };
 
@@ -25,17 +25,13 @@ impl<'a> PtrMphRef<'a> {
   /// Strictly validates and borrows a view directly over serialized wire bytes.
   pub fn from_bytes(buf: &'a [u8]) -> Result<Self, Error> {
     let parsed = validate_and_parse(buf)?;
-    let remap = EliasFanoRef::from_bytes(parsed.remap_byte).map_err(|err| match err {
-      eliasfano::Error::Truncated => Error::Truncated,
-      _ => Error::InvalidLayout,
-    })?;
     Ok(Self {
       len: parsed.len,
       slot_count: parsed.slot_count as u64,
       seed: parsed.seed,
       bucket_fn: BucketFn::new(parsed.bucket_count as u64),
       pilot_li: parsed.pilot_li,
-      remap,
+      remap: parsed.remap,
     })
   }
 
@@ -81,18 +77,8 @@ impl<'a> PtrMphRef<'a> {
     let (hash_chunk_li, hash_rem) = hash_li[..count].as_chunks::<4>();
     let (out_chunk_li, out_rem) = out[..count].as_chunks_mut::<4>();
 
-    for (raw_chunk, dst_chunk) in hash_chunk_li.iter().zip(out_chunk_li.iter_mut()) {
-      let h_arr = simd::mix64_u64x4(raw_chunk, self.seed);
-      let mut pilot_arr = [0u64; 4];
-      for k in 0..4 {
-        let bucket = self.bucket_fn.bucket(h_arr[k]);
-        pilot_arr[k] = self.pilot_li[bucket] as u64;
-      }
-      let mixed_arr = simd::slot_mix_u64x4(&h_arr, &pilot_arr);
-      for k in 0..4 {
-        let slot = reduce_slot(mixed_arr[k], self.slot_count);
-        dst_chunk[k] = self.remap_slot(slot);
-      }
+    if !hash_chunk_li.is_empty() {
+      simd::index_batch_chunks(self, hash_chunk_li, out_chunk_li);
     }
 
     for (&hash, dst) in hash_rem.iter().zip(out_rem.iter_mut()) {
@@ -110,12 +96,16 @@ impl<'a> PtrMphRef<'a> {
   }
 
   #[inline(always)]
-  fn remap_slot(&self, slot: usize) -> usize {
+  pub(crate) fn remap_slot(&self, slot: usize) -> usize {
     if slot < self.len {
       slot
     } else {
-      let idx = self.remap.get(slot - self.len).unwrap_or(0) as usize;
-      if idx < self.len { idx } else { 0 }
+      // `validate_and_parse` enforces every `remap` entry is strictly `< self.len`.
+      // Trailing unused overflow slots beyond `remap.len()` map safely to slot `0`.
+      self
+        .remap
+        .get(slot - self.len)
+        .map_or(0, |idx| idx as usize)
     }
   }
 }

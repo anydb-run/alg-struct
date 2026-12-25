@@ -3,7 +3,7 @@
 use alloc::{boxed::Box, vec::Vec};
 use core::{cmp::Ordering, fmt};
 
-use eliasfano::EliasFanoRef;
+use eliasfano::{EliasFano, EliasFanoRef};
 
 use crate::{
   FLAG_U16_RESTARTS, FOOTER_LEN, MAGIC, VERSION, error::Error, simd::common_prefix_len,
@@ -94,7 +94,7 @@ pub struct Block {
   raw: Box<[u8]>,
   data_len: usize,
   restart_end: usize,
-  restarts_u16: bool,
+  ef_restarts: Option<EliasFano>,
   restart_interval: u16,
   entry_n: u32,
 }
@@ -116,13 +116,16 @@ impl Block {
     let data_len = view.data.len();
     let restart_interval = view.restart_interval;
     let entry_n = view.entry_n;
-    let restarts_u16 = matches!(view.restarts, RestartTable::U16(_));
+    let ef_restarts = match view.restarts {
+      RestartTable::U16(_) => None,
+      RestartTable::Ef(ef) => Some(EliasFano::from(ef)),
+    };
     let restart_end = raw.len() - FOOTER_LEN;
     Ok(Self {
       raw,
       data_len,
       restart_end,
-      restarts_u16,
+      ef_restarts,
       restart_interval,
       entry_n,
     })
@@ -131,14 +134,9 @@ impl Block {
   /// Borrows a zero-revalidation [`BlockRef`] backed by this owned block.
   #[inline]
   pub fn as_ref(&self) -> BlockRef<'_> {
-    let r_buf = &self.raw[self.data_len..self.restart_end];
-    let restarts = if self.restarts_u16 {
-      RestartTable::U16(r_buf)
-    } else {
-      match EliasFanoRef::from_bytes(r_buf) {
-        Ok(ef) => RestartTable::Ef(ef),
-        Err(_) => RestartTable::U16(&[]),
-      }
+    let restarts = match &self.ef_restarts {
+      Some(ef) => RestartTable::Ef(ef.as_ref()),
+      None => RestartTable::U16(&self.raw[self.data_len..self.restart_end]),
     };
     BlockRef {
       data: &self.raw[..self.data_len],

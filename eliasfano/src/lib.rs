@@ -281,6 +281,22 @@ impl EliasFano {
     out
   }
 
+  pub(crate) fn from_validated_parts(
+    len: usize,
+    low_bit: u8,
+    lower: Vec<u64>,
+    upper: Vec<u64>,
+    select_index: Vec<u64>,
+  ) -> Self {
+    Self {
+      len,
+      low_bit,
+      lower,
+      upper,
+      select_index,
+    }
+  }
+
   /// Strictly validates and decodes an owned sequence from wire bytes.
   pub fn from_bytes(buf: &[u8]) -> Result<Self, Error> {
     let parsed = validate_and_parse(buf)?;
@@ -306,5 +322,17 @@ impl EliasFano {
       upper,
       select_index,
     })
+  }
+}
+
+impl From<EliasFanoRef<'_>> for EliasFano {
+  /// Materializes an owned [`EliasFano`] from an already-validated view without re-validating.
+  fn from(view: EliasFanoRef<'_>) -> Self {
+    let lower = (0..view.lower.len()).map(|i| view.lower.get(i)).collect();
+    let upper = (0..view.upper.len()).map(|i| view.upper.get(i)).collect();
+    let select_index = (0..view.select_index.len())
+      .map(|i| view.select_index.get(i))
+      .collect();
+    Self::from_validated_parts(view.len, view.low_bit, lower, upper, select_index)
   }
 }

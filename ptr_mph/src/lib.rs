@@ -130,10 +130,7 @@ impl PtrMph {
   /// Strictly validates and decodes an owned table from serialized wire bytes.
   pub fn from_bytes(buf: &[u8]) -> Result<Self, Error> {
     let parsed = validate_and_parse(buf)?;
-    let remap = EliasFano::from_bytes(parsed.remap_byte).map_err(|err| match err {
-      eliasfano::Error::Truncated => Error::Truncated,
-      _ => Error::InvalidLayout,
-    })?;
+    let remap = EliasFano::from(parsed.remap);
     Ok(Self {
       len: parsed.len,
       slot_count: parsed.slot_count as u64,

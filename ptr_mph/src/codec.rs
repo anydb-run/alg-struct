@@ -20,7 +20,7 @@ pub(crate) struct Parsed<'a> {
   pub(crate) slot_count: usize,
   pub(crate) seed: u64,
   pub(crate) pilot_li: &'a [u8],
-  pub(crate) remap_byte: &'a [u8],
+  pub(crate) remap: EliasFanoRef<'a>,
 }
 
 /// Appends the 48-byte little-endian header to `out`.
@@ -128,6 +128,6 @@ pub(crate) fn validate_and_parse(buf: &[u8]) -> Result<Parsed<'_>, Error> {
     slot_count,
     seed,
     pilot_li,
-    remap_byte,
+    remap: remap_view,
   })
 }
