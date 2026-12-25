@@ -298,10 +298,7 @@ impl<'a> JsonbContainer<'a> {
     let (kind_tag, _) = self.header();
     match kind_tag {
       KIND_OBJECT => self.get_key(key),
-      KIND_ARRAY => {
-        let idx = key.trim().parse::<i64>().ok()?;
-        self.get_index(idx)
-      }
+      KIND_ARRAY => self.get_index(parse_array_index(key)?),
       _ => None,
     }
   }
@@ -355,37 +352,48 @@ impl<'a> JsonbContainer<'a> {
   }
 
   #[inline]
-  fn find_key_index(&self, count: usize, key: &[u8]) -> Option<usize> {
+  pub(crate) fn find_key_slot(&self, count: usize, key: &[u8]) -> Result<usize, usize> {
     let mut lo = 0_usize;
     let mut hi = count;
     while lo < hi {
       let mid = lo + (hi - lo) / 2;
-      let candidate = self.entry(mid)?;
+      let Some(candidate) = self.entry(mid) else {
+        return Err(lo);
+      };
       match cmp_key_bytes(candidate.data, key) {
         Ordering::Less => lo = mid + 1,
         Ordering::Greater => hi = mid,
-        Ordering::Equal => return Some(mid),
+        Ordering::Equal => return Ok(mid),
       }
     }
-    None
+    Err(lo)
+  }
+
+  #[inline]
+  fn find_key_index(&self, count: usize, key: &[u8]) -> Option<usize> {
+    self.find_key_slot(count, key).ok()
   }
 
   /// Exposes the container as a uniform value for path traversal and comparison.
   #[inline]
   pub(super) fn as_value(&self) -> JsonbValRef<'a> {
     let (kind_tag, _) = self.header();
-    if kind_tag == KIND_SCALAR {
-      self.scalar_val().unwrap_or(JsonbValRef {
-        tag: TAG_NULL,
-        data: &[],
-      })
-    } else {
-      JsonbValRef {
-        tag: TAG_CONTAINER,
-        data: self.raw,
-      }
+    if kind_tag == KIND_SCALAR
+      && let Some(val) = self.scalar_val()
+    {
+      return val;
+    }
+    JsonbValRef {
+      tag: TAG_CONTAINER,
+      data: self.raw,
     }
   }
+}
+
+/// Parses a signed JSONB array subscript shared by navigation and path mutation.
+#[inline]
+pub(crate) fn parse_array_index(segment: &str) -> Option<i64> {
+  segment.trim().parse::<i64>().ok()
 }
 
 /// Borrowed element or scalar extracted from a [`JsonbRef`].

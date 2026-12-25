@@ -1,7 +1,10 @@
+use std::error::Error;
+
 use eliasfano::{EliasFano, EliasFanoRef};
 use posting_shard::{
-  CODEC_ELIAS_FANO, CODEC_ROARING, DEFAULT_MAX_EF_CARD, SHARD_VERSION, ShardErr, ShardedDocSet,
-  decode_shard, encode_shard, intersect_shard,
+  CODEC_ELIAS_FANO, CODEC_ROARING, DEFAULT_MAX_EF_CARD, DEFAULT_MAX_UNIVERSE_CHUNKS,
+  MAX_EF_EVAL_CARD, SHARD_VERSION, ShardErr, ShardedDocSet, decode_shard, encode_shard,
+  intersect_shard,
 };
 use roaring::RoaringBitmap;
 
@@ -54,7 +57,7 @@ fn empty_and_single_element_round_trip() -> Result<(), ShardErr> {
 }
 
 #[test]
-fn adaptive_codec_selection_and_wire_compatibility() -> Result<(), ShardErr> {
+fn adaptive_codec_selection_and_wire_compatibility() -> Result<(), Box<dyn Error>> {
   // Widely spaced sparse offsets compress smaller with Elias-Fano.
   let mut sparse = RoaringBitmap::new();
   for i in 0..200_u32 {
@@ -63,10 +66,7 @@ fn adaptive_codec_selection_and_wire_compatibility() -> Result<(), ShardErr> {
   let sparse_raw = encode_shard(&sparse, DEFAULT_MAX_EF_CARD)?;
   assert_eq!(sparse_raw[0], SHARD_VERSION);
   assert_eq!(sparse_raw[1], CODEC_ELIAS_FANO);
-  let ef_view = match EliasFanoRef::from_bytes(&sparse_raw[2..]) {
-    Ok(view) => view,
-    Err(err) => panic!("eliasfano wire payload must decode directly: {err}"),
-  };
+  let ef_view = EliasFanoRef::from_bytes(&sparse_raw[2..])?;
   let ef_items: Vec<u32> = ef_view.iter().map(|v| v as u32).collect();
   assert_eq!(ef_items, sparse.iter().collect::<Vec<_>>());
   assert_eq!(decode_shard(&sparse_raw, MAX_16BIT_OFFSET)?, sparse);
@@ -76,23 +76,29 @@ fn adaptive_codec_selection_and_wire_compatibility() -> Result<(), ShardErr> {
   assert_eq!(forced_roaring[0], SHARD_VERSION);
   assert_eq!(forced_roaring[1], CODEC_ROARING);
   let mut cursor = &forced_roaring[2..];
-  let direct_roaring = match RoaringBitmap::deserialize_from(&mut cursor) {
-    Ok(bm) => bm,
-    Err(err) => panic!("roaring wire payload must decode directly: {err}"),
-  };
+  let direct_roaring = RoaringBitmap::deserialize_from(&mut cursor)?;
   assert!(cursor.is_empty());
   assert_eq!(direct_roaring, sparse);
   assert_eq!(decode_shard(&forced_roaring, MAX_16BIT_OFFSET)?, sparse);
 
-  // Compact contiguous run (10 elements) fits smaller in Roaring array container
-  // than Elias-Fano header + payload, so CODEC_ROARING is selected.
-  let mut tiny_dense = RoaringBitmap::new();
-  tiny_dense.insert_range(0..10);
-  let tiny_raw = encode_shard(&tiny_dense, DEFAULT_MAX_EF_CARD)?;
+  // Compact contiguous run (roaring_size <= 32) skips Elias-Fano even if max_ef_card = u64::MAX.
+  let mut tiny_run = RoaringBitmap::new();
+  tiny_run.insert_range(0..100);
+  assert!(tiny_run.serialized_size() <= 32);
+  let tiny_raw = encode_shard(&tiny_run, u64::MAX)?;
   assert_eq!(tiny_raw[1], CODEC_ROARING);
-  assert_eq!(decode_shard(&tiny_raw, MAX_16BIT_OFFSET)?, tiny_dense);
+  assert_eq!(decode_shard(&tiny_raw, MAX_16BIT_OFFSET)?, tiny_run);
 
-  // Above max_ef_card (2049 sparse elements) must choose RoaringBitmap.
+  // Cardinality above MAX_EF_EVAL_CARD is clamped even when max_ef_card = u64::MAX.
+  let mut over_eval_cap = RoaringBitmap::new();
+  for i in 0..(MAX_EF_EVAL_CARD as u32 + 1) {
+    over_eval_cap.insert(i * 100);
+  }
+  let over_eval_raw = encode_shard(&over_eval_cap, u64::MAX)?;
+  assert_eq!(over_eval_raw[1], CODEC_ROARING);
+  assert_eq!(decode_shard(&over_eval_raw, u64::MAX)?, over_eval_cap);
+
+  // Above DEFAULT_MAX_EF_CARD (2049 sparse elements) selects RoaringBitmap.
   let mut above_cap = RoaringBitmap::new();
   for i in 0..2_049_u32 {
     above_cap.insert(i * 31);
@@ -225,7 +231,7 @@ fn randomized_intersection_parity() -> Result<(), ShardErr> {
 }
 
 #[test]
-fn corrupt_unsupported_and_out_of_range_rejected() -> Result<(), ShardErr> {
+fn corrupt_unsupported_duplicate_and_out_of_range_rejected() -> Result<(), Box<dyn Error>> {
   // Empty and 1-byte buffers.
   assert!(matches!(
     decode_shard(&[], MAX_16BIT_OFFSET),
@@ -295,6 +301,31 @@ fn corrupt_unsupported_and_out_of_range_rejected() -> Result<(), ShardErr> {
     Err(ShardErr::Corrupt(_))
   ));
 
+  // Forged CODEC_ELIAS_FANO with duplicate offsets must be rejected by both
+  // decode_shard and intersect_shard across all candidate branches.
+  let mut dup_seq = vec![5_u64, 5];
+  for i in 1..200_u64 {
+    dup_seq.push(i * 200);
+  }
+  let dup_ef = EliasFano::from_sorted(&dup_seq)?;
+  let mut dup_raw = vec![SHARD_VERSION, CODEC_ELIAS_FANO];
+  dup_ef.encode_to(&mut dup_raw);
+  assert!(matches!(
+    decode_shard(&dup_raw, MAX_16BIT_OFFSET),
+    Err(ShardErr::Corrupt(_))
+  ));
+  let mut dup_empty_cand = RoaringBitmap::new();
+  assert!(matches!(
+    intersect_shard(&mut dup_empty_cand, &dup_raw, MAX_16BIT_OFFSET),
+    Err(ShardErr::Corrupt(_))
+  ));
+  let mut dup_seek_cand = RoaringBitmap::new();
+  dup_seek_cand.insert(30_000);
+  assert!(matches!(
+    intersect_shard(&mut dup_seek_cand, &dup_raw, MAX_16BIT_OFFSET),
+    Err(ShardErr::Corrupt(_))
+  ));
+
   // Out-of-range offsets for both Roaring and Elias-Fano shards.
   let mut oob_bm = RoaringBitmap::new();
   for i in 0..100_u32 {
@@ -330,10 +361,7 @@ fn corrupt_unsupported_and_out_of_range_rejected() -> Result<(), ShardErr> {
   );
 
   // An Elias-Fano value above u32::MAX must never silently truncate to u32.
-  let ef_over_u32 = match EliasFano::from_sorted(&[1, 1_u64 << 32]) {
-    Ok(ef) => ef,
-    Err(err) => panic!("build u64 EliasFano: {err}"),
-  };
+  let ef_over_u32 = EliasFano::from_sorted(&[1, 1_u64 << 32])?;
   let mut raw_over_u32 = vec![SHARD_VERSION, CODEC_ELIAS_FANO];
   ef_over_u32.encode_to(&mut raw_over_u32);
   assert_eq!(
@@ -347,7 +375,7 @@ fn corrupt_unsupported_and_out_of_range_rejected() -> Result<(), ShardErr> {
 }
 
 #[test]
-fn sharded_doc_set_operations_and_chunk_accessors() -> Result<(), ShardErr> {
+fn sharded_doc_set_operations_invariants_and_universe_budget() -> Result<(), ShardErr> {
   let mut a = ShardedDocSet::<16>::default();
   assert!(a.is_empty());
   assert_eq!(a.len(), 0);
@@ -396,11 +424,11 @@ fn sharded_doc_set_operations_and_chunk_accessors() -> Result<(), ShardErr> {
   assert_eq!(diff.iter().collect::<Vec<_>>(), vec![0, u64::MAX]);
   assert_eq!(diff.chunk_cnt(), 2);
 
-  // Universe boundaries across shards.
-  let u0 = ShardedDocSet::<16>::universe(0);
+  // Universe boundaries and immediate O(1) rejection of unbounded max_doc_id.
+  let u0 = ShardedDocSet::<16>::universe(0)?;
   assert_eq!(u0.iter().collect::<Vec<_>>(), vec![0]);
 
-  let u_edge = ShardedDocSet::<16>::universe(65_536);
+  let u_edge = ShardedDocSet::<16>::universe(65_536)?;
   assert_eq!(u_edge.len(), 65_537);
   assert_eq!(u_edge.chunk_cnt(), 2);
   assert!(u_edge.contains(0));
@@ -408,12 +436,38 @@ fn sharded_doc_set_operations_and_chunk_accessors() -> Result<(), ShardErr> {
   assert!(u_edge.contains(65_536));
   assert!(!u_edge.contains(65_537));
 
-  // Chunk-level accessors and out-of-range protection.
+  assert_eq!(
+    ShardedDocSet::<16>::universe(u64::MAX),
+    Err(ShardErr::ShardLimitExceeded {
+      chunk_cnt: 1_u64 << 48,
+      max_chunks: DEFAULT_MAX_UNIVERSE_CHUNKS,
+    })
+  );
+  assert_eq!(
+    ShardedDocSet::<32>::universe(u64::MAX),
+    Err(ShardErr::ShardLimitExceeded {
+      chunk_cnt: 1_u64 << 32,
+      max_chunks: DEFAULT_MAX_UNIVERSE_CHUNKS,
+    })
+  );
+  assert_eq!(
+    ShardedDocSet::<16>::universe_with_limit(65_536, 1),
+    Err(ShardErr::ShardLimitExceeded {
+      chunk_cnt: 2,
+      max_chunks: 1,
+    })
+  );
+  assert_eq!(
+    ShardedDocSet::<16>::universe_with_limit(65_535, 1)?.len(),
+    65_536
+  );
+
+  // Controlled chunk mutations enforce MAX_OFFSET and auto-prune empty shards.
   let mut chunk_bm = RoaringBitmap::new();
   chunk_bm.insert(10);
   union.union_chunk(2, chunk_bm)?;
   assert_eq!(union.chunk(2).map(RoaringBitmap::len), Some(2));
-  assert!(union.chunks().len() == union.chunk_cnt());
+  assert_eq!(union.chunks().len(), union.chunk_cnt());
 
   let mut bad_chunk = RoaringBitmap::new();
   bad_chunk.insert(65_536);
@@ -425,11 +479,60 @@ fn sharded_doc_set_operations_and_chunk_accessors() -> Result<(), ShardErr> {
     })
   );
 
-  for (_, bm) in union.chunks_mut() {
-    bm.remove(10);
+  let oob_res = union.update_chunks(|chunk, bm| {
+    if chunk == 2 {
+      bm.insert(65_536);
+    }
+  });
+  assert_eq!(
+    oob_res,
+    Err(ShardErr::OffsetOutOfRange {
+      offset: 65_536,
+      max_offset: MAX_16BIT_OFFSET,
+    })
+  );
+  assert!(!union.contains(131_072 + 65_536));
+  assert!(!union.contains(196_608));
+
+  let mut clone_clear = union.clone();
+  union.update_chunks(|_, bm| bm.clear())?;
+  assert!(union.is_empty());
+  assert_eq!(union.chunk_cnt(), 0);
+
+  let existing_chunks: Vec<u64> = clone_clear.chunks().map(|(&c, _)| c).collect();
+  for chunk in existing_chunks {
+    clone_clear.update_chunk(chunk, |bm| bm.clear())?;
   }
-  union.retain_chunks(|_, bm| !bm.is_empty());
-  assert!(!union.contains(131_072 + 10));
+  assert!(clone_clear.is_empty());
+  assert_eq!(clone_clear.chunk_cnt(), 0);
+  assert_eq!(union, clone_clear);
+
+  // Small-set-driven and empty-set shortcuts for and_assign & difference_assign.
+  let mut big = ShardedDocSet::<16>::new();
+  for c in 0..4_096_u64 {
+    big.insert((c << 16) | 7);
+    big.insert((c << 16) | 9);
+  }
+  let mut small = ShardedDocSet::<16>::new();
+  small.insert((500 << 16) | 7);
+  small.insert((9_999 << 16) | 7);
+
+  let mut big_diff = big.clone();
+  big_diff.difference_assign(&ShardedDocSet::new());
+  assert_eq!(big_diff.len(), big.len());
+  big_diff.difference_assign(&small);
+  assert_eq!(big_diff.len(), big.len() - 1);
+  assert!(!big_diff.contains((500 << 16) | 7));
+  assert!(big_diff.contains((500 << 16) | 9));
+
+  let mut big_inter = big.clone();
+  big_inter.and_assign(&small);
+  assert_eq!(big_inter.iter().collect::<Vec<_>>(), vec![(500 << 16) | 7]);
+  assert_eq!(big_inter.chunk_cnt(), 1);
+
+  big.and_assign(&ShardedDocSet::new());
+  assert!(big.is_empty());
+  assert_eq!(big.chunk_cnt(), 0);
 
   // Custom CHUNK_BITS = 32 works without shift overflow.
   let mut wide = ShardedDocSet::<32>::new();

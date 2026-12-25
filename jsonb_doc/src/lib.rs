@@ -24,8 +24,8 @@ mod validate;
 use core::cmp::Ordering;
 
 pub use build::{
-  build_array_with, build_object_with, build_scalar_with, write_array_with, write_embedded_jsonb,
-  write_object_with,
+  build_array_with, build_object_with, build_scalar_with, encode_jentry, write_array_with,
+  write_embedded_jsonb, write_object_with,
 };
 pub use error::JsonbError;
 pub use escape::{write_escaped_json_bytes, write_escaped_json_str};
@@ -174,16 +174,8 @@ impl JsonbDoc {
   /// already encoded binary payloads.
   pub fn from_json_bytes(raw: &[u8]) -> Result<Self, JsonbError> {
     check_json_depth(raw)?;
-    let parsed: Value = from_slice(raw).map_err(|err| {
-      if err
-        .to_string()
-        .contains("Encountered nesting of JSON maps and arrays")
-      {
-        JsonbError::DepthExceeded
-      } else {
-        JsonbError::InvalidText("invalid jsonb text document")
-      }
-    })?;
+    let parsed: Value =
+      from_slice(raw).map_err(|_| JsonbError::InvalidText("invalid jsonb text document"))?;
     let mut out = Vec::with_capacity(raw.len().saturating_add(16));
     out.push(JSONB_BIN_MAGIC);
     encode::encode_value(&parsed, &mut out, 0)?;
@@ -243,7 +235,9 @@ impl JsonbDoc {
   #[must_use]
   pub fn to_json_string(&self) -> String {
     let mut out = String::with_capacity(self.raw.len());
-    self.as_ref().write_json_string(&mut out);
+    if self.as_ref().try_write_json_string(&mut out).is_err() {
+      out.clear();
+    }
     out
   }
 

@@ -8,7 +8,7 @@ use jsonb_doc::{
 fn canonical_key(text: &str) -> Result<Vec<u8>, JsonbError> {
   let doc = JsonbDoc::from_json_str(text)?;
   let mut out = Vec::new();
-  doc.as_ref().write_canonical_key(&mut out);
+  doc.as_ref().write_canonical_key(&mut out)?;
   Ok(out)
 }
 
@@ -80,10 +80,29 @@ fn ordering_and_canonical_key_equivalence() -> Result<(), JsonbError> {
 
   assert_eq!(cmp_decimal_text(b"1.50", b"15e-1"), Ordering::Equal);
   assert_eq!(cmp_decimal_text(b"-10", b"-2"), Ordering::Less);
+  assert_eq!(cmp_decimal_text(b"3.14", b"3.140000"), Ordering::Equal);
 
+  // Zero mantissa returns immediately without scanning large exponent tokens.
+  let huge_zero_exp = format!("0.00e{}", "9".repeat(65_536));
+  assert_eq!(
+    cmp_decimal_text(huge_zero_exp.as_bytes(), b"0"),
+    Ordering::Equal
+  );
   let mut canon = Vec::new();
+  write_canonical_decimal_text(huge_zero_exp.as_bytes(), &mut canon);
+  assert_eq!(canon, b"0e0");
+
+  canon.clear();
   write_canonical_decimal_text(b"10e999998", &mut canon);
   assert_eq!(canon, b"1e999999");
+
+  // High-precision > 64 significant digits fallback path remains exact.
+  let long_a = format!("1.{}1", "0".repeat(70));
+  let long_b = format!("1.{}2", "0".repeat(70));
+  assert_eq!(
+    cmp_decimal_text(long_a.as_bytes(), long_b.as_bytes()),
+    Ordering::Less
+  );
   Ok(())
 }
 
@@ -140,17 +159,68 @@ fn large_array_containment_indexed_branch() -> Result<(), JsonbError> {
 }
 
 #[test]
+fn large_array_of_nested_objects_and_arrays_containment() -> Result<(), JsonbError> {
+  let left_objs: Vec<String> = (0..400)
+    .map(|i| format!(r#"{{"id":{i},"kind":"item","nested":[{i}]}}"#))
+    .collect();
+  let right_objs: Vec<String> = (0..20)
+    .map(|i| {
+      let idx = 399 - i * 17;
+      format!(r#"{{"id":{idx}.0}}"#)
+    })
+    .collect();
+  let left = JsonbDoc::from_json_str(&format!("[{}]", left_objs.join(",")))?;
+  let right = JsonbDoc::from_json_str(&format!("[{}]", right_objs.join(",")))?;
+  assert!(left.as_ref().contains(right.as_ref()));
+
+  let empty_obj = JsonbDoc::from_json_str("[{}]")?;
+  assert!(left.as_ref().contains(empty_obj.as_ref()));
+
+  let miss_obj = JsonbDoc::from_json_str(r#"[{"id":9999}]"#)?;
+  assert!(!left.as_ref().contains(miss_obj.as_ref()));
+
+  let left_arrs: Vec<String> = (0..400).map(|i| format!("[{i}, \"x\"]")).collect();
+  let right_arrs: Vec<String> = (0..20).map(|i| format!("[{}.0]", 380 - i * 10)).collect();
+  let arr_left = JsonbDoc::from_json_str(&format!("[{}]", left_arrs.join(",")))?;
+  let arr_right = JsonbDoc::from_json_str(&format!("[{}]", right_arrs.join(",")))?;
+  assert!(arr_left.as_ref().contains(arr_right.as_ref()));
+
+  let miss_arr = JsonbDoc::from_json_str("[[9999]]")?;
+  assert!(!arr_left.as_ref().contains(miss_arr.as_ref()));
+  Ok(())
+}
+
+#[test]
 fn set_insert_and_strip_nulls() -> Result<(), JsonbError> {
-  let obj = JsonbDoc::from_json_str(r#"{"a":1}"#)?;
+  let obj = JsonbDoc::from_json_str(r#"{"a":1,"raw":"\u0001","big":1e999999}"#)?;
   let patch = JsonbDoc::from_json_str("2")?;
 
+  assert_eq!(jsonb_set(obj.as_ref(), &[], patch.as_ref(), true)?, obj);
   assert_eq!(
-    jsonb_set(obj.as_ref(), &[], patch.as_ref(), true)?.to_json_string(),
-    r#"{"a":1}"#
+    jsonb_set(obj.as_ref(), &["b", "c"], patch.as_ref(), true)?,
+    obj
+  );
+  let set_nested_new = jsonb_set(obj.as_ref(), &["z"], patch.as_ref(), true)?;
+  assert_eq!(
+    set_nested_new
+      .as_ref()
+      .get_key("z")
+      .and_then(|v| v.as_i64()),
+    Some(2)
   );
   assert_eq!(
-    jsonb_set(obj.as_ref(), &["b", "c"], patch.as_ref(), true)?.to_json_string(),
-    r#"{"a":1}"#
+    set_nested_new
+      .as_ref()
+      .get_key("raw")
+      .and_then(|v| v.as_str()),
+    Some("\x01")
+  );
+  assert_eq!(
+    set_nested_new
+      .as_ref()
+      .get_key("big")
+      .and_then(|v| v.as_number_str()),
+    Some("1e999999")
   );
 
   let arr = JsonbDoc::from_json_str("[10,20]")?;
@@ -166,10 +236,22 @@ fn set_insert_and_strip_nulls() -> Result<(), JsonbError> {
     jsonb_set(arr.as_ref(), &["5"], patch.as_ref(), false)?.to_json_string(),
     "[10,20]"
   );
+  assert_eq!(
+    jsonb_set(arr.as_ref(), &[" 1 "], patch.as_ref(), false)?.to_json_string(),
+    "[10,2]"
+  );
+  assert_eq!(
+    jsonb_set(arr.as_ref(), &["not_an_index"], patch.as_ref(), true),
+    Err(JsonbError::InvalidParameter("invalid array index"))
+  );
 
   assert_eq!(
     jsonb_insert(obj.as_ref(), &["a"], patch.as_ref(), false),
     Err(JsonbError::InvalidParameter("cannot replace existing key"))
+  );
+  assert_eq!(
+    jsonb_insert(arr.as_ref(), &["not_an_index"], patch.as_ref(), false),
+    Err(JsonbError::InvalidParameter("invalid array index"))
   );
   assert_eq!(
     jsonb_insert(arr.as_ref(), &["-5"], patch.as_ref(), true)?.to_json_string(),

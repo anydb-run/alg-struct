@@ -21,7 +21,14 @@ pub(crate) fn pack_header(kind: u32, count: usize) -> Result<u32, JsonbError> {
   Ok((kind << KIND_SHIFT) | count_u32)
 }
 
-/// Packs one `JEntry` slot, rejecting cumulative payload offsets above [`OFF_MASK`].
+/// Encodes one `JEntry` slot, rejecting cumulative payload offsets above
+/// [`crate::MAX_CONTAINER_PAYLOAD`].
+#[inline]
+pub fn encode_jentry(tag: JsonbTag, payload_end: usize) -> Result<u32, JsonbError> {
+  pack_jentry(tag.as_u32(), payload_end)
+}
+
+/// Packs one raw `JEntry` slot, rejecting cumulative payload offsets above [`OFF_MASK`].
 #[inline]
 pub(crate) fn pack_jentry(tag: u32, payload_end: usize) -> Result<u32, JsonbError> {
   if payload_end > OFF_MASK as usize {
@@ -51,8 +58,9 @@ pub(crate) fn sort_dedup_pairs<V>(pair_li: &mut Vec<(&str, V)>) {
 /// The callback receives `(index, buf, child_depth)` and appends element payload
 /// bytes into `buf`, returning the element's [`JsonbTag`]. Container count
 /// (`COUNT_MASK`), cumulative payload offset (`OFF_MASK`), and nesting depth
-/// (`MAX_JSON_DEPTH`) are checked centrally.
-pub fn build_array_with<F, E>(count: usize, write_elem: F) -> Result<JsonbDoc, E>
+/// (`MAX_JSON_DEPTH`) are checked centrally, and the completed document is
+/// validated in a single pass.
+pub fn build_array_with<F, E>(count: usize, mut write_elem: F) -> Result<JsonbDoc, E>
 where
   F: FnMut(usize, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
   E: From<JsonbError>,
@@ -60,10 +68,10 @@ where
   let cap = count.min(4096).saturating_mul(16).saturating_add(16);
   let mut out = Vec::with_capacity(cap);
   out.push(JSONB_BIN_MAGIC);
-  let saw_container = write_array_with_tracked(count, &mut out, 0, write_elem)?;
-  if saw_container {
-    validate_container(&out[1..], 0)?;
-  }
+  write_array_block(count, &mut out, 0, |idx, buf, child_depth| {
+    write_elem(idx, buf, child_depth).map(JsonbTag::as_u32)
+  })?;
+  validate_container(&out[1..], 0)?;
   Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))
 }
 
@@ -72,23 +80,25 @@ pub fn write_array_with<F, E>(
   count: usize,
   out: &mut Vec<u8>,
   depth: usize,
-  write_elem: F,
+  mut write_elem: F,
 ) -> Result<(), E>
 where
   F: FnMut(usize, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
   E: From<JsonbError>,
 {
-  write_array_with_tracked(count, out, depth, write_elem).map(|_| ())
+  write_array_block(count, out, depth, |idx, buf, child_depth| {
+    write_elem(idx, buf, child_depth).map(JsonbTag::as_u32)
+  })
 }
 
-fn write_array_with_tracked<F, E>(
+pub(crate) fn write_array_block<F, E>(
   count: usize,
   out: &mut Vec<u8>,
   depth: usize,
   mut write_elem: F,
-) -> Result<bool, E>
+) -> Result<(), E>
 where
-  F: FnMut(usize, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
+  F: FnMut(usize, &mut Vec<u8>, usize) -> Result<u32, E>,
   E: From<JsonbError>,
 {
   if depth >= MAX_JSON_DEPTH {
@@ -96,7 +106,7 @@ where
   }
   let header = pack_header(KIND_ARRAY, count)?;
   let saved_len = out.len();
-  let res = (|| -> Result<bool, E> {
+  let res = (|| -> Result<(), E> {
     out.extend_from_slice(&header.to_le_bytes());
     let table_start = out.len();
     let table_len = count.checked_mul(4).ok_or(JsonbError::OffsetOverflow)?;
@@ -104,7 +114,6 @@ where
       .checked_add(table_len)
       .ok_or(JsonbError::OffsetOverflow)?;
     out.resize(payload_start, 0);
-    let mut saw_container = false;
     for idx in 0..count {
       let item_start = out.len();
       let tag = write_elem(idx, out, depth + 1)?;
@@ -112,16 +121,11 @@ where
         return Err(JsonbError::InvalidBinary("callback truncated output buffer").into());
       }
       let cumulative_end = out.len() - payload_start;
-      let entry = pack_jentry(tag.as_u32(), cumulative_end)?;
-      if tag == JsonbTag::Container {
-        saw_container = true;
-      } else {
-        validate_written_leaf(tag, &out[item_start..])?;
-      }
+      let entry = pack_jentry(tag, cumulative_end)?;
       let pos = table_start + idx * 4;
       out[pos..pos + 4].copy_from_slice(&entry.to_le_bytes());
     }
-    Ok(saw_container)
+    Ok(())
   })();
   if res.is_err() {
     out.truncate(saved_len);
@@ -145,10 +149,8 @@ where
   let cap = hint.min(4096).saturating_mul(24).saturating_add(16);
   let mut out = Vec::with_capacity(cap);
   out.push(JSONB_BIN_MAGIC);
-  let saw_container = write_object_with_tracked(iter, &mut out, 0, write_val)?;
-  if saw_container {
-    validate_container(&out[1..], 0)?;
-  }
+  write_object_with(iter, &mut out, 0, write_val)?;
+  validate_container(&out[1..], 0)?;
   Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))
 }
 
@@ -157,22 +159,8 @@ pub fn write_object_with<'a, V, I, F, E>(
   pairs: I,
   out: &mut Vec<u8>,
   depth: usize,
-  write_val: F,
-) -> Result<(), E>
-where
-  I: IntoIterator<Item = (&'a str, V)>,
-  F: FnMut(V, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
-  E: From<JsonbError>,
-{
-  write_object_with_tracked(pairs, out, depth, write_val).map(|_| ())
-}
-
-fn write_object_with_tracked<'a, V, I, F, E>(
-  pairs: I,
-  out: &mut Vec<u8>,
-  depth: usize,
   mut write_val: F,
-) -> Result<bool, E>
+) -> Result<(), E>
 where
   I: IntoIterator<Item = (&'a str, V)>,
   F: FnMut(V, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
@@ -183,10 +171,28 @@ where
   }
   let mut sorted_li: Vec<(&'a str, V)> = pairs.into_iter().collect();
   sort_dedup_pairs(&mut sorted_li);
+  write_sorted_object_block(sorted_li, out, depth, |val, buf, child_depth| {
+    write_val(val, buf, child_depth).map(JsonbTag::as_u32)
+  })
+}
+
+pub(crate) fn write_sorted_object_block<V, F, E>(
+  sorted_li: Vec<(&str, V)>,
+  out: &mut Vec<u8>,
+  depth: usize,
+  mut write_val: F,
+) -> Result<(), E>
+where
+  F: FnMut(V, &mut Vec<u8>, usize) -> Result<u32, E>,
+  E: From<JsonbError>,
+{
+  if depth >= MAX_JSON_DEPTH {
+    return Err(JsonbError::DepthExceeded.into());
+  }
   let count = sorted_li.len();
   let header = pack_header(KIND_OBJECT, count)?;
   let saved_len = out.len();
-  let res = (|| -> Result<bool, E> {
+  let res = (|| -> Result<(), E> {
     out.extend_from_slice(&header.to_le_bytes());
     let table_start = out.len();
     let jentry_cnt = count.checked_mul(2).ok_or(JsonbError::CountOverflow)?;
@@ -206,7 +212,6 @@ where
       out[pos..pos + 4].copy_from_slice(&entry.to_le_bytes());
     }
 
-    let mut saw_container = false;
     for (idx, (_, val)) in sorted_li.into_iter().enumerate() {
       let item_start = out.len();
       let tag = write_val(val, out, depth + 1)?;
@@ -214,16 +219,11 @@ where
         return Err(JsonbError::InvalidBinary("callback truncated output buffer").into());
       }
       let cumulative_end = out.len() - payload_start;
-      let entry = pack_jentry(tag.as_u32(), cumulative_end)?;
-      if tag == JsonbTag::Container {
-        saw_container = true;
-      } else {
-        validate_written_leaf(tag, &out[item_start..])?;
-      }
+      let entry = pack_jentry(tag, cumulative_end)?;
       let pos = table_start + (count + idx) * 4;
       out[pos..pos + 4].copy_from_slice(&entry.to_le_bytes());
     }
-    Ok(saw_container)
+    Ok(())
   })();
   if res.is_err() {
     out.truncate(saved_len);
@@ -255,7 +255,7 @@ where
     return Err(JsonbError::InvalidBinary("scalar document cannot hold nested container").into());
   }
   let payload_len = out.len() - payload_start;
-  let entry = pack_jentry(tag.as_u32(), payload_len)?;
+  let entry = encode_jentry(tag, payload_len)?;
   validate_written_leaf(tag, &out[payload_start..])?;
   out[entry_pos..entry_pos + 4].copy_from_slice(&entry.to_le_bytes());
   Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))

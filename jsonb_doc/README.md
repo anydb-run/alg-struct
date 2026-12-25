@@ -61,7 +61,7 @@ fn main() -> Result<(), JsonbError> {
 
 - `JsonbDoc`: owning binary JSONB document (`from_json_bytes`, `from_json_str`, `from_raw_bytes`, `from_vec`, `from_value`, `as_ref`, `to_json_string`, `try_to_json_string`)
 - `JsonbRef`, `JsonbContainer`, `JsonbValRef`: zero-copy readers providing `kind`, `get_key`, `get_index`, `object_pair`, `navigate`, `navigate_path`, `exists_key`, `contains`, `Ord`/`Eq`, `write_json`, and `write_canonical_key`
-- `build_array_with`, `build_object_with`, `build_scalar_with`, `write_array_with`, `write_object_with`, `write_embedded_jsonb`: callback container builders enforcing `COUNT_MASK`, `OFF_MASK`, and `MAX_JSON_DEPTH`
+- `build_array_with`, `build_object_with`, `build_scalar_with`, `write_array_with`, `write_object_with`, `write_embedded_jsonb`, `encode_jentry`: callback container builders and entry packing enforcing `COUNT_MASK`, `OFF_MASK`, and `MAX_JSON_DEPTH`
 - `jsonb_set`, `jsonb_insert`, `jsonb_strip_nulls`: structural document mutation helpers
 - `cmp_decimal_text`, `write_canonical_decimal_text`, `write_escaped_json_str`, `render_raw_to_string`: decimal comparison, escaping, and checked rendering helpers
 - `JsonbError`, `JsonbKind`, `JsonbTag`, `MAX_JSON_DEPTH`: error, classification, and depth constants

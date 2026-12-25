@@ -1,8 +1,19 @@
-//! JSONB document mutation and null stripping.
+//! Direct binary JSONB document mutation and null stripping without JSON text roundtrips.
 
-use sonic_rs::{JsonType, JsonValueMutTrait, JsonValueTrait, Value};
+use hipstr::LocalHipByt;
 
-use crate::{JsonbDoc, JsonbError, JsonbRef, MAX_JSON_DEPTH, check_json_depth};
+use crate::{
+  JSONB_BIN_MAGIC, JsonbContainer, JsonbDoc, JsonbError, JsonbRef, JsonbValRef, KIND_ARRAY,
+  KIND_OBJECT, KIND_SCALAR, MAX_JSON_DEPTH, TAG_CONTAINER,
+  build::{write_array_block, write_embedded_jsonb, write_sorted_object_block},
+  reader::parse_array_index,
+};
+
+#[derive(Clone, Copy)]
+enum MutateOp {
+  Set { create_missing: bool },
+  Insert { insert_after: bool },
+}
 
 /// Removes object members whose value is JSON `null`, recursively.
 ///
@@ -11,9 +22,13 @@ pub fn jsonb_strip_nulls(
   value: JsonbRef<'_>,
   strip_in_arrays: bool,
 ) -> Result<JsonbDoc, JsonbError> {
-  let mut parsed = to_value(value)?;
-  strip_object_null(&mut parsed, 0, strip_in_arrays)?;
-  JsonbDoc::from_value(&parsed)
+  if value.container().header().0 == KIND_SCALAR {
+    return Ok(JsonbDoc::from_ref(&value));
+  }
+  let mut out = Vec::with_capacity(value.as_bytes().len());
+  out.push(JSONB_BIN_MAGIC);
+  strip_container(value.container(), strip_in_arrays, &mut out, 0)?;
+  Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))
 }
 
 /// Replaces the value addressed by `path_li`, optionally creating missing final keys/elements.
@@ -23,15 +38,7 @@ pub fn jsonb_set(
   value: JsonbRef<'_>,
   create_missing: bool,
 ) -> Result<JsonbDoc, JsonbError> {
-  let mut root = to_value(target)?;
-  let patch = to_value(value)?;
-  let Some((last, prefix)) = path_li.split_last() else {
-    return JsonbDoc::from_value(&root);
-  };
-  if let Some(container) = navigate_mut(&mut root, prefix) {
-    set_member(container, last, patch, create_missing);
-  }
-  JsonbDoc::from_value(&root)
+  mutate_path(target, path_li, value, MutateOp::Set { create_missing })
 }
 
 /// Inserts `value` at `path_li` before or after an array element, or as a new object key.
@@ -41,179 +48,311 @@ pub fn jsonb_insert(
   value: JsonbRef<'_>,
   insert_after: bool,
 ) -> Result<JsonbDoc, JsonbError> {
-  let mut root = to_value(target)?;
-  let patch = to_value(value)?;
-  let Some((last, prefix)) = path_li.split_last() else {
-    return JsonbDoc::from_value(&root);
-  };
-  if let Some(container) = navigate_mut(&mut root, prefix) {
-    insert_member(container, last, patch, insert_after)?;
-  }
-  JsonbDoc::from_value(&root)
+  mutate_path(target, path_li, value, MutateOp::Insert { insert_after })
 }
 
-/// Parses one validated binary document into a mutable `sonic_rs::Value`.
-fn to_value(view: JsonbRef<'_>) -> Result<Value, JsonbError> {
-  let mut text = String::with_capacity(view.as_bytes().len());
-  view.try_write_json_string(&mut text)?;
-  check_json_depth(text.as_bytes())?;
-  sonic_rs::from_str(&text).map_err(|_| JsonbError::InvalidText("invalid jsonb document"))
-}
-
-fn strip_object_null(
-  value: &mut Value,
-  depth: usize,
+fn strip_container(
+  container: JsonbContainer<'_>,
   strip_in_arrays: bool,
+  out: &mut Vec<u8>,
+  depth: usize,
 ) -> Result<(), JsonbError> {
-  if depth > MAX_JSON_DEPTH {
+  if depth >= MAX_JSON_DEPTH {
     return Err(JsonbError::DepthExceeded);
   }
-  if value.get_type() == JsonType::Object {
-    let Some(object) = value.as_object_mut() else {
-      return Ok(());
-    };
-    let key_li: Vec<String> = object
-      .iter()
-      .filter(|(_, item)| item.get_type() == JsonType::Null)
-      .map(|(key, _)| key.to_owned())
-      .collect();
-    for key in key_li {
-      object.remove(&key);
-    }
-    for (_, item) in object.iter_mut() {
-      strip_object_null(item, depth + 1, strip_in_arrays)?;
-    }
-  } else if value.get_type() == JsonType::Array {
-    let Some(array) = value.as_array_mut() else {
-      return Ok(());
-    };
-    for item in array.iter_mut() {
-      strip_object_null(item, depth + 1, strip_in_arrays)?;
-    }
-    if strip_in_arrays {
-      array.retain(|item| item.get_type() != JsonType::Null);
-    }
-  }
-  Ok(())
-}
-
-fn navigate_mut<'a>(current: &'a mut Value, path_li: &[&str]) -> Option<&'a mut Value> {
-  let mut cursor = current;
-  for &segment in path_li {
-    if cursor.get_type() == JsonType::Object {
-      cursor = cursor.as_object_mut()?.get_mut(&segment)?;
-    } else if cursor.get_type() == JsonType::Array {
-      let array = cursor.as_array_mut()?;
-      let index = resolve_index(segment, array.len())?;
-      cursor = array.get_mut(index)?;
-    } else {
-      return None;
-    }
-  }
-  Some(cursor)
-}
-
-fn set_member(current: &mut Value, segment: &str, value: Value, create_missing: bool) {
-  if current.get_type() == JsonType::Object {
-    let Some(object) = current.as_object_mut() else {
-      return;
-    };
-    if object.contains_key(&segment) || create_missing {
-      object.insert(segment, value);
-    }
-    return;
-  }
-  if current.get_type() == JsonType::Array {
-    let Some(array) = current.as_array_mut() else {
-      return;
-    };
-    let Ok(raw) = segment.parse::<isize>() else {
-      return;
-    };
-    let len = array.len();
-    if raw < 0 {
-      let abs = raw.unsigned_abs();
-      if abs > len {
-        if create_missing {
-          array.insert(0, value);
+  let (kind_tag, count) = container.header();
+  match kind_tag {
+    KIND_ARRAY => {
+      let mut kept = Vec::with_capacity(count);
+      for idx in 0..count {
+        let item = container
+          .entry(idx)
+          .ok_or(JsonbError::InvalidBinary("truncated array entry"))?;
+        if strip_in_arrays && item.is_null() {
+          continue;
         }
-        return;
+        kept.push(item);
       }
-      if let Some(slot) = array.get_mut(len - abs) {
-        *slot = value;
-      }
-    } else {
-      let Ok(idx) = usize::try_from(raw) else {
-        return;
-      };
-      if idx >= len {
-        if create_missing {
-          array.insert(len, value);
-        }
-        return;
-      }
-      if let Some(slot) = array.get_mut(idx) {
-        *slot = value;
-      }
+      write_array_block(kept.len(), out, depth, |idx, buf, child_depth| {
+        write_stripped_val(kept[idx], strip_in_arrays, buf, child_depth)
+      })
     }
+    KIND_OBJECT => {
+      let mut kept = Vec::with_capacity(count);
+      for idx in 0..count {
+        let (key, val) = container
+          .object_pair(idx)
+          .ok_or(JsonbError::InvalidBinary("truncated object pair"))?;
+        if !val.is_null() {
+          kept.push((key, val));
+        }
+      }
+      write_sorted_object_block(kept, out, depth, |val, buf, child_depth| {
+        write_stripped_val(val, strip_in_arrays, buf, child_depth)
+      })
+    }
+    KIND_SCALAR => {
+      out.extend_from_slice(container.as_bytes());
+      Ok(())
+    }
+    _ => Err(JsonbError::InvalidBinary("unknown container kind")),
   }
 }
 
-fn insert_member(
-  current: &mut Value,
-  segment: &str,
-  value: Value,
-  insert_after: bool,
+fn write_stripped_val(
+  val: JsonbValRef<'_>,
+  strip_in_arrays: bool,
+  out: &mut Vec<u8>,
+  depth: usize,
+) -> Result<u32, JsonbError> {
+  if val.tag == TAG_CONTAINER {
+    strip_container(
+      JsonbContainer::from_validated(val.data),
+      strip_in_arrays,
+      out,
+      depth,
+    )?;
+    Ok(TAG_CONTAINER)
+  } else {
+    out.extend_from_slice(val.data);
+    Ok(val.tag)
+  }
+}
+
+fn mutate_path(
+  target: JsonbRef<'_>,
+  path_li: &[&str],
+  patch: JsonbRef<'_>,
+  op: MutateOp,
+) -> Result<JsonbDoc, JsonbError> {
+  let Some((&last, prefix)) = path_li.split_last() else {
+    return Ok(JsonbDoc::from_ref(&target));
+  };
+  let root = target.container();
+  let mut cur = root;
+  for &seg in prefix {
+    match cur.header().0 {
+      KIND_OBJECT => {
+        let Some(val) = cur.get_key(seg) else {
+          return Ok(JsonbDoc::from_ref(&target));
+        };
+        let Some(next) = val.as_container() else {
+          return Ok(JsonbDoc::from_ref(&target));
+        };
+        cur = next;
+      }
+      KIND_ARRAY => {
+        let raw_idx =
+          parse_array_index(seg).ok_or(JsonbError::InvalidParameter("invalid array index"))?;
+        let Some(val) = cur.get_index(raw_idx) else {
+          return Ok(JsonbDoc::from_ref(&target));
+        };
+        let Some(next) = val.as_container() else {
+          return Ok(JsonbDoc::from_ref(&target));
+        };
+        cur = next;
+      }
+      _ => return Ok(JsonbDoc::from_ref(&target)),
+    }
+  }
+  match cur.header().0 {
+    KIND_OBJECT => {
+      let exists = cur.get_key(last).is_some();
+      match op {
+        MutateOp::Set {
+          create_missing: false,
+        } if !exists => return Ok(JsonbDoc::from_ref(&target)),
+        MutateOp::Insert { .. } if exists => {
+          return Err(JsonbError::InvalidParameter("cannot replace existing key"));
+        }
+        _ => {}
+      }
+    }
+    KIND_ARRAY => {
+      let raw_idx =
+        parse_array_index(last).ok_or(JsonbError::InvalidParameter("invalid array index"))?;
+      if matches!(
+        op,
+        MutateOp::Set {
+          create_missing: false
+        }
+      ) && cur.get_index(raw_idx).is_none()
+      {
+        return Ok(JsonbDoc::from_ref(&target));
+      }
+    }
+    _ => return Ok(JsonbDoc::from_ref(&target)),
+  }
+
+  let mut out = Vec::with_capacity(
+    target
+      .as_bytes()
+      .len()
+      .saturating_add(patch.as_bytes().len()),
+  );
+  out.push(JSONB_BIN_MAGIC);
+  rebuild_mut(root, prefix, last, patch, op, &mut out, 0)?;
+  Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))
+}
+
+fn rebuild_mut(
+  cur: JsonbContainer<'_>,
+  prefix: &[&str],
+  last: &str,
+  patch: JsonbRef<'_>,
+  op: MutateOp,
+  out: &mut Vec<u8>,
+  depth: usize,
 ) -> Result<(), JsonbError> {
-  if current.get_type() == JsonType::Object {
-    let Some(object) = current.as_object_mut() else {
-      return Ok(());
+  if depth >= MAX_JSON_DEPTH {
+    return Err(JsonbError::DepthExceeded);
+  }
+  if let Some((&seg, rest)) = prefix.split_first() {
+    return match cur.header() {
+      (KIND_OBJECT, count) => {
+        let hit = cur
+          .find_key_slot(count, seg.as_bytes())
+          .map_err(|_| JsonbError::InvalidBinary("missing intermediate object key"))?;
+        let mut pairs = Vec::with_capacity(count);
+        for idx in 0..count {
+          let (key, val) = cur
+            .object_pair(idx)
+            .ok_or(JsonbError::InvalidBinary("truncated object pair"))?;
+          pairs.push((key, (idx == hit, val)));
+        }
+        write_sorted_object_block(pairs, out, depth, |(is_target, val), buf, child_depth| {
+          if is_target {
+            let child = val
+              .as_container()
+              .ok_or(JsonbError::InvalidBinary("expected nested container"))?;
+            rebuild_mut(child, rest, last, patch, op, buf, child_depth)?;
+            Ok(TAG_CONTAINER)
+          } else {
+            buf.extend_from_slice(val.data);
+            Ok(val.tag)
+          }
+        })
+      }
+      (KIND_ARRAY, count) => {
+        let raw_idx =
+          parse_array_index(seg).ok_or(JsonbError::InvalidParameter("invalid array index"))?;
+        let hit = resolve_existing_index(count, raw_idx).ok_or(JsonbError::InvalidBinary(
+          "missing intermediate array element",
+        ))?;
+        write_array_block(count, out, depth, |idx, buf, child_depth| {
+          let item = cur
+            .entry(idx)
+            .ok_or(JsonbError::InvalidBinary("truncated array entry"))?;
+          if idx == hit {
+            let child = item
+              .as_container()
+              .ok_or(JsonbError::InvalidBinary("expected nested container"))?;
+            rebuild_mut(child, rest, last, patch, op, buf, child_depth)?;
+            Ok(TAG_CONTAINER)
+          } else {
+            buf.extend_from_slice(item.data);
+            Ok(item.tag)
+          }
+        })
+      }
+      _ => Err(JsonbError::InvalidBinary("expected container along path")),
     };
-    if object.contains_key(&segment) {
-      return Err(JsonbError::InvalidParameter("cannot replace existing key"));
+  }
+
+  match cur.header() {
+    (KIND_OBJECT, count) => {
+      let mut pairs: Vec<(&str, Option<JsonbValRef<'_>>)> = Vec::with_capacity(count + 1);
+      match cur.find_key_slot(count, last.as_bytes()) {
+        Ok(hit) => {
+          for idx in 0..count {
+            let (key, val) = cur
+              .object_pair(idx)
+              .ok_or(JsonbError::InvalidBinary("truncated object pair"))?;
+            pairs.push((key, (idx != hit).then_some(val)));
+          }
+        }
+        Err(ins) => {
+          for idx in 0..ins {
+            let (key, val) = cur
+              .object_pair(idx)
+              .ok_or(JsonbError::InvalidBinary("truncated object pair"))?;
+            pairs.push((key, Some(val)));
+          }
+          pairs.push((last, None));
+          for idx in ins..count {
+            let (key, val) = cur
+              .object_pair(idx)
+              .ok_or(JsonbError::InvalidBinary("truncated object pair"))?;
+            pairs.push((key, Some(val)));
+          }
+        }
+      }
+      write_sorted_object_block(pairs, out, depth, |slot, buf, child_depth| match slot {
+        Some(val) => {
+          buf.extend_from_slice(val.data);
+          Ok(val.tag)
+        }
+        None => Ok(write_embedded_jsonb(patch, buf, child_depth)?.as_u32()),
+      })
     }
-    object.insert(segment, value);
-    return Ok(());
+    (KIND_ARRAY, count) => {
+      let raw_idx =
+        parse_array_index(last).ok_or(JsonbError::InvalidParameter("invalid array index"))?;
+      let (new_len, patch_pos, replace_mode) = resolve_array_mutation(count, raw_idx, op);
+      write_array_block(new_len, out, depth, |idx, buf, child_depth| {
+        if idx == patch_pos {
+          Ok(write_embedded_jsonb(patch, buf, child_depth)?.as_u32())
+        } else {
+          let src_idx = if replace_mode || idx < patch_pos {
+            idx
+          } else {
+            idx - 1
+          };
+          let item = cur
+            .entry(src_idx)
+            .ok_or(JsonbError::InvalidBinary("truncated array entry"))?;
+          buf.extend_from_slice(item.data);
+          Ok(item.tag)
+        }
+      })
+    }
+    _ => Err(JsonbError::InvalidBinary("expected container at leaf")),
   }
-  if current.get_type() == JsonType::Array {
-    let Some(array) = current.as_array_mut() else {
-      return Ok(());
-    };
-    let Ok(raw) = segment.parse::<isize>() else {
-      return Ok(());
-    };
-    let len = array.len();
-    let at = if raw < 0 {
-      let abs = raw.unsigned_abs();
-      if abs > len {
-        0
-      } else {
-        let pos = len - abs;
-        if insert_after { pos + 1 } else { pos }
-      }
-    } else {
-      let Ok(pos) = usize::try_from(raw) else {
-        return Ok(());
-      };
-      if pos >= len {
-        len
-      } else if insert_after {
-        pos + 1
-      } else {
-        pos
-      }
-    };
-    array.insert(at, value);
-  }
-  Ok(())
 }
 
-fn resolve_index(segment: &str, len: usize) -> Option<usize> {
-  let raw = segment.parse::<isize>().ok()?;
+fn resolve_existing_index(len: usize, raw: i64) -> Option<usize> {
   let resolved = if raw < 0 {
-    isize::try_from(len).ok()?.checked_add(raw)?
+    i64::try_from(len).ok()?.checked_add(raw)?
   } else {
     raw
   };
-  usize::try_from(resolved).ok().filter(|index| *index < len)
+  usize::try_from(resolved).ok().filter(|&idx| idx < len)
+}
+
+fn resolve_array_mutation(len: usize, raw: i64, op: MutateOp) -> (usize, usize, bool) {
+  let pos_in_bounds = |raw_idx: i64| -> Option<usize> {
+    if raw_idx < 0 {
+      let abs = usize::try_from(raw_idx.unsigned_abs()).ok()?;
+      len.checked_sub(abs)
+    } else {
+      let idx = usize::try_from(raw_idx).ok()?;
+      (idx < len).then_some(idx)
+    }
+  };
+  match op {
+    MutateOp::Set { .. } => match pos_in_bounds(raw) {
+      Some(pos) => (len, pos, true),
+      None if raw < 0 => (len + 1, 0, false),
+      None => (len + 1, len, false),
+    },
+    MutateOp::Insert { insert_after } => {
+      let at = match pos_in_bounds(raw) {
+        Some(pos) if insert_after => pos + 1,
+        Some(pos) => pos,
+        None if raw < 0 => 0,
+        None => len,
+      };
+      (len + 1, at, false)
+    }
+  }
 }

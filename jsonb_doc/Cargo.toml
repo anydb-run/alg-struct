@@ -14,11 +14,10 @@ include = ["/src/", "/examples/", "/tests/", "/README.md"]
 [dependencies]
 hashbrown = "0.17.2"
 hipstr = "0.9.2"
-ihash = { version = "0.3.1", path = "../../hash/ihash", default-features = false }
+ihash = { version = "0.3.1", path = "../../hash/ihash" }
 itoa = "1.0.19"
 sonic-rs = { version = "0.5.12", features = ["arbitrary_precision"] }
 thiserror = "2.0.23"
-zmij = "1.0.23"
 
 [package.metadata.docs.rs]
 all-features = true

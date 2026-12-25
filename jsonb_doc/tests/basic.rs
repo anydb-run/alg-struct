@@ -69,12 +69,12 @@ fn scalar_and_value_extraction() -> Result<(), JsonbError> {
   assert_eq!(null_doc.as_ref().kind(), JsonbKind::Null);
   assert!(null_doc.as_ref().as_value().is_null());
   let mut text_out = Vec::new();
-  assert!(!null_doc.as_ref().as_value().write_text(&mut text_out));
+  assert!(!null_doc.as_ref().as_value().write_text(&mut text_out)?);
 
   let str_doc = JsonbDoc::from_json_str(r#""你好\né""#)?;
   assert_eq!(str_doc.as_ref().kind(), JsonbKind::String);
   assert_eq!(str_doc.as_ref().as_value().as_str(), Some("你好\né"));
-  assert!(str_doc.as_ref().as_value().write_text(&mut text_out));
+  assert!(str_doc.as_ref().as_value().write_text(&mut text_out)?);
   assert_eq!(text_out, "你好\né".as_bytes());
 
   let mut escaped = String::new();

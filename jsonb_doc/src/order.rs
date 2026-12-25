@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 use itoa::Buffer;
 
 use crate::{
-  JsonbKind, MAX_JSON_DEPTH, TAG_INT64, TAG_NULL, TAG_NUMBER, cmp_key_bytes,
+  JsonbKind, MAX_JSON_DEPTH, TAG_INT64, TAG_NUMBER, cmp_key_bytes,
   num_cmp::cmp_decimal_text,
   reader::{JsonbContainer, JsonbRef, JsonbValRef},
 };
@@ -128,17 +128,10 @@ fn cmp_val(lhs: JsonbValRef<'_>, rhs: JsonbValRef<'_>, depth: usize) -> Ordering
         return len_ord;
       }
       for idx in 0..l_cnt {
-        let ord = cmp_val(
-          la.entry(idx).unwrap_or(JsonbValRef {
-            tag: TAG_NULL,
-            data: &[],
-          }),
-          ra.entry(idx).unwrap_or(JsonbValRef {
-            tag: TAG_NULL,
-            data: &[],
-          }),
-          depth + 1,
-        );
+        let (Some(lv), Some(rv)) = (la.entry(idx), ra.entry(idx)) else {
+          return Ordering::Equal;
+        };
+        let ord = cmp_val(lv, rv, depth + 1);
         if ord != Ordering::Equal {
           return ord;
         }

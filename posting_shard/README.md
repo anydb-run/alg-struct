@@ -9,10 +9,10 @@ Adaptive dual-mode posting-list shard codec combining `EliasFano` and `RoaringBi
 
 ## Features
 
-- Adaptive compression per shard: for non-empty shards up to `max_ef_card` entries, `encode_shard` compares the exact serialized byte size of `EliasFano` against `RoaringBitmap::serialized_size()` and selects `EliasFano` only when strictly smaller.
+- Adaptive compression per shard: for non-empty shards with `RoaringBitmap::serialized_size() > 32` and cardinality up to `max_ef_card.min(MAX_EF_EVAL_CARD)`, `encode_shard` compares the exact serialized byte size of `EliasFano` against `RoaringBitmap::serialized_size()` and selects `EliasFano` only when strictly smaller.
 - Zero-expansion sparse intersection: `intersect_shard` intersects a candidate `RoaringBitmap` directly against a borrowed `EliasFanoRef` without decompressing into a second bitmap, switching between `next_geq` select-index skipping (`SEEK_RATIO = 8`), linear two-pointer merge, and direct membership probing.
-- Strict decoding validation: validates version byte, codec tag, trailing bytes, `EliasFano` monotonicity, and inclusive `max_offset` bounds (preventing silent `u64` to `u32` truncation).
-- `ShardedDocSet<const CHUNK_BITS: u32 = 16>`: groups 64-bit document identifiers into `2^CHUNK_BITS` shards backed by `BTreeMap<u64, RoaringBitmap>`, supporting `CHUNK_BITS` in `1..=32` and full set algebra (`and_assign`, `or_assign`, `difference_assign`, `universe`).
+- Strict decoding validation: validates version byte, codec tag, trailing bytes, strict ascending uniqueness (`val <= prev_val` rejected as `ShardErr::Corrupt`), and inclusive `max_offset` bounds (preventing silent `u64` to `u32` truncation).
+- `ShardedDocSet<const CHUNK_BITS: u32 = 16>`: groups 64-bit document identifiers into `2^CHUNK_BITS` shards backed by `BTreeMap<u64, RoaringBitmap>`, supporting `CHUNK_BITS` in `1..=32`, sealed shard invariants (`update_chunk`, `update_chunks`), small-set-driven set algebra (`and_assign`, `or_assign`, `difference_assign`), and budget-bounded `universe`.
 - Pure safe Rust (`#![forbid(unsafe_code)]`) with zero `anydb_*` dependencies.
 
 ## Wire Format
@@ -69,7 +69,7 @@ fn main() -> Result<(), ShardErr> {
 
 ## API
 
-- `SHARD_VERSION`, `CODEC_ROARING`, `CODEC_ELIAS_FANO`, `DEFAULT_MAX_EF_CARD`: wire-format and threshold constants
-- `ShardErr`: error enum (`Corrupt`, `UnsupportedCodec`, `OffsetOutOfRange`)
+- `SHARD_VERSION`, `CODEC_ROARING`, `CODEC_ELIAS_FANO`, `DEFAULT_MAX_EF_CARD`, `MAX_EF_EVAL_CARD`, `DEFAULT_MAX_UNIVERSE_CHUNKS`: wire-format and safety limit constants
+- `ShardErr`: error enum (`Corrupt`, `UnsupportedCodec`, `OffsetOutOfRange`, `ShardLimitExceeded`)
 - `encode_shard`, `decode_shard`, `intersect_shard`: adaptive shard encoding, validated decoding, and zero-expansion intersection
-- `ShardedDocSet`: sharded 64-bit document id container with `new`, `insert`, `remove`, `contains`, `len`, `chunk_cnt`, `is_empty`, `iter`, `and_assign`, `or_assign`, `difference_assign`, `universe`, and chunk-level accessors
+- `ShardedDocSet`: sharded 64-bit document id container with `new`, `insert`, `remove`, `contains`, `len`, `chunk_cnt`, `is_empty`, `iter`, `and_assign`, `or_assign`, `difference_assign`, `universe`, `universe_with_limit`, `update_chunk`, `update_chunks`, `union_chunk`, `take_chunk`, `chunks`, `retain_chunks`

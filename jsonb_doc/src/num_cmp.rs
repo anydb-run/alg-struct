@@ -7,7 +7,8 @@ use itoa::Buffer;
 /// Compares two validated JSON decimal number tokens by exact numeric value.
 ///
 /// Handles arbitrary mantissa lengths and arbitrarily large exponents without
-/// floating-point rounding or exponent saturation.
+/// floating-point rounding or exponent saturation. Uses a stack fast path for
+/// numbers up to 64 significant digits and exponents below `10^37`.
 pub fn cmp_decimal_text(left: &[u8], right: &[u8]) -> Ordering {
   DecKey::parse(left).cmp(&DecKey::parse(right))
 }
@@ -19,22 +20,16 @@ pub fn cmp_decimal_text(left: &[u8], right: &[u8]) -> Ordering {
 /// and `10e999998` produce identical canonical bytes.
 pub fn write_canonical_decimal_text(raw: &[u8], out: &mut Vec<u8>) {
   let key = DecKey::parse(raw);
-  let DecKey {
-    negative,
-    zero,
-    point,
-    digit,
-  } = key;
-  if zero {
+  if key.zero {
     out.extend_from_slice(b"0e0");
     return;
   }
-  let trim_len = digit.iter().rposition(|&d| d != 0).map_or(0, |idx| idx + 1);
-  let exp = point.add_delta(-(trim_len as i128));
-  if negative {
+  let digits = key.digit.as_slice();
+  let exp = key.point.add_delta(-(digits.len() as i128));
+  if key.negative {
     out.push(b'-');
   }
-  out.extend(digit[..trim_len].iter().map(|&d| b'0' + d));
+  out.extend(digits.iter().map(|&d| b'0' + d));
   out.push(b'e');
   write_dec_exp(&exp, out);
 }
@@ -48,6 +43,73 @@ fn write_dec_exp(exp: &DecExp, out: &mut Vec<u8>) {
         out.push(b'-');
       }
       out.extend(digit.iter().map(|&d| b'0' + d));
+    }
+  }
+}
+
+/// Stack capacity for significant mantissa digits before spilling to `Vec`.
+const INLINE_DIGIT_CAP: usize = 64;
+
+/// Significant mantissa digits with trailing zeros already trimmed.
+#[derive(PartialEq, Eq)]
+enum DecDigits {
+  Inline {
+    len: u8,
+    buf: [u8; INLINE_DIGIT_CAP],
+  },
+  Heap(Vec<u8>),
+}
+
+impl DecDigits {
+  const fn empty() -> Self {
+    Self::Inline {
+      len: 0,
+      buf: [0; INLINE_DIGIT_CAP],
+    }
+  }
+
+  #[inline]
+  fn as_slice(&self) -> &[u8] {
+    match self {
+      Self::Inline { len, buf } => &buf[..usize::from(*len)],
+      Self::Heap(vec) => vec.as_slice(),
+    }
+  }
+
+  #[inline]
+  fn push(&mut self, digit: u8) {
+    match self {
+      Self::Inline { len, buf } => {
+        let idx = usize::from(*len);
+        if idx < INLINE_DIGIT_CAP {
+          buf[idx] = digit;
+          *len += 1;
+        } else {
+          let mut vec = Vec::with_capacity(INLINE_DIGIT_CAP * 2);
+          vec.extend_from_slice(&buf[..idx]);
+          vec.push(digit);
+          *self = Self::Heap(vec);
+        }
+      }
+      Self::Heap(vec) => vec.push(digit),
+    }
+  }
+
+  #[inline]
+  fn trim_trailing_zeros(&mut self) {
+    match self {
+      Self::Inline { len, buf } => {
+        let mut n = usize::from(*len);
+        while n > 0 && buf[n - 1] == 0 {
+          n -= 1;
+        }
+        *len = n as u8;
+      }
+      Self::Heap(vec) => {
+        while vec.last() == Some(&0) {
+          vec.pop();
+        }
+      }
     }
   }
 }
@@ -71,8 +133,6 @@ enum DecExp {
 impl DecExp {
   /// Normalizes `value` into the smallest exact representation.
   fn from_i128(value: i128) -> Self {
-    // The magnitude comparison decides `Small` before any decimal digit is
-    // materialized, so the common path performs no heap allocation.
     if value.unsigned_abs() < SMALL_LIMIT {
       return Self::Small(value);
     }
@@ -106,7 +166,7 @@ impl DecExp {
     }
   }
 
-  /// Adds the small mantissa adjustment `int_digit - leading`.
+  /// Adds the small mantissa adjustment `int_digit - leading_zeros`.
   fn add_delta(self, delta: i128) -> Self {
     if delta == 0 {
       return self;
@@ -134,8 +194,6 @@ impl Ord for DecExp {
   fn cmp(&self, other: &Self) -> Ordering {
     match (self, other) {
       (Self::Small(left), Self::Small(right)) => left.cmp(right),
-      // `Small` stays inside `(-10^37, 10^37)`, so the sign of a `Big` peer
-      // decides the order without inspecting its digits.
       (Self::Small(_), Self::Big { neg, .. }) => {
         if *neg {
           Ordering::Greater
@@ -248,9 +306,10 @@ fn dec_sub(left: &[u8], right: &[u8]) -> Vec<u8> {
     }
     out.push(diff as u8);
   }
+  while out.last() == Some(&0) {
+    out.pop();
+  }
   out.reverse();
-  let leading = out.iter().position(|&d| d != 0).unwrap_or(out.len());
-  out.drain(..leading);
   out
 }
 
@@ -259,26 +318,23 @@ struct DecKey {
   negative: bool,
   zero: bool,
   point: DecExp,
-  digit: Vec<u8>,
+  digit: DecDigits,
 }
 
 impl DecKey {
   /// Parses one validated JSON number token or canonical decimal key.
   fn parse(raw: &[u8]) -> Self {
     let mut idx = 0_usize;
-    let negative = match raw.first() {
-      Some(b'-') => {
-        idx = 1;
-        true
-      }
-      Some(b'+') => {
-        idx = 1;
-        false
-      }
-      _ => false,
+    let negative = if raw.first() == Some(&b'-') {
+      idx = 1;
+      true
+    } else {
+      false
     };
-    let mut digit = Vec::with_capacity(raw.len());
+    let mut digit = DecDigits::empty();
     let mut int_digit = 0_usize;
+    let mut leading_zeros = 0_usize;
+    let mut seen_nonzero = false;
     let mut seen_dot = false;
     while idx < raw.len() {
       let byte = raw[idx];
@@ -286,7 +342,15 @@ impl DecKey {
         if !seen_dot {
           int_digit += 1;
         }
-        digit.push(byte - b'0');
+        let d = byte - b'0';
+        if seen_nonzero {
+          digit.push(d);
+        } else if d == 0 {
+          leading_zeros += 1;
+        } else {
+          seen_nonzero = true;
+          digit.push(d);
+        }
         idx += 1;
       } else if byte == b'.' && !seen_dot {
         seen_dot = true;
@@ -295,8 +359,22 @@ impl DecKey {
         break;
       }
     }
+    // Zero stays zero under any exponent, so return immediately without
+    // scanning or allocating large exponent strings.
+    if !seen_nonzero {
+      return Self {
+        negative: false,
+        zero: true,
+        point: DecExp::Small(0),
+        digit,
+      };
+    }
+    digit.trim_trailing_zeros();
+
     let mut exp_neg = false;
-    let mut exp_digit: Vec<u8> = Vec::new();
+    let mut exp_inline = 0_i128;
+    let mut exp_len = 0_usize;
+    let mut exp_big: Option<Vec<u8>> = None;
     if idx < raw.len() && matches!(raw[idx], b'e' | b'E') {
       idx += 1;
       match raw.get(idx) {
@@ -307,39 +385,36 @@ impl DecKey {
         Some(b'+') => idx += 1,
         _ => {}
       }
-      let mut significant = false;
+      let mut exp_nonzero = false;
       while idx < raw.len() && raw[idx].is_ascii_digit() {
         let d = raw[idx] - b'0';
-        if significant || d != 0 {
-          significant = true;
-          exp_digit.push(d);
+        if exp_nonzero || d != 0 {
+          exp_nonzero = true;
+          if let Some(vec) = exp_big.as_mut() {
+            vec.push(d);
+          } else if exp_len < SMALL_DIGIT_MAX {
+            exp_inline = exp_inline * 10 + i128::from(d);
+            exp_len += 1;
+          } else {
+            let mut vec = decimal_digit(exp_inline as u128);
+            vec.push(d);
+            exp_big = Some(vec);
+          }
         }
         idx += 1;
       }
     }
-    let leading = digit.iter().position(|&d| d != 0).unwrap_or(digit.len());
-    let zero = leading == digit.len();
-    if !zero {
-      digit.drain(..leading);
-    }
-    let exp = if exp_digit.len() <= SMALL_DIGIT_MAX {
-      let mut value = 0_i128;
-      for &d in &exp_digit {
-        value = value * 10 + i128::from(d);
-      }
-      DecExp::Small(if exp_neg { -value } else { value })
-    } else {
-      DecExp::Big {
+    let exp = match exp_big {
+      Some(vec) => DecExp::Big {
         neg: exp_neg,
-        digit: exp_digit,
-      }
+        digit: vec,
+      },
+      None => DecExp::Small(if exp_neg { -exp_inline } else { exp_inline }),
     };
-    // `int_digit` and `leading` never exceed the token length, so the
-    // adjustment cannot overflow `i128`.
-    let delta = int_digit as i128 - leading as i128;
+    let delta = int_digit as i128 - leading_zeros as i128;
     Self {
-      negative: negative && !zero,
-      zero,
+      negative,
+      zero: false,
       point: exp.add_delta(delta),
       digit,
     }
@@ -351,7 +426,6 @@ impl Ord for DecKey {
     if self.zero && other.zero {
       return Ordering::Equal;
     }
-    // Zero is above every negative value and below every positive one.
     if self.zero {
       return if other.negative {
         Ordering::Greater
@@ -373,29 +447,10 @@ impl Ord for DecKey {
         Ordering::Greater
       };
     }
-    let magnitude = self.point.cmp(&other.point).then_with(|| {
-      let common = self.digit.len().min(other.digit.len());
-      for idx in 0..common {
-        let ord = self.digit[idx].cmp(&other.digit[idx]);
-        if ord != Ordering::Equal {
-          return ord;
-        }
-      }
-      let tail = |digit: &[u8]| -> Ordering {
-        if digit.iter().any(|&d| d != 0) {
-          Ordering::Greater
-        } else {
-          Ordering::Equal
-        }
-      };
-      // The longer mantissa has extra digits past the common prefix; a zero
-      // tail keeps both magnitudes equal.
-      match self.digit.len().cmp(&other.digit.len()) {
-        Ordering::Less => tail(&other.digit[common..]).reverse(),
-        Ordering::Greater => tail(&self.digit[common..]),
-        Ordering::Equal => Ordering::Equal,
-      }
-    });
+    let magnitude = self
+      .point
+      .cmp(&other.point)
+      .then_with(|| self.digit.as_slice().cmp(other.digit.as_slice()));
     if self.negative {
       magnitude.reverse()
     } else {

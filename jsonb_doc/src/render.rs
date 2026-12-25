@@ -7,8 +7,8 @@ use itoa::Buffer;
 
 use crate::{
   JSONB_BIN_MAGIC, JsonbDoc, JsonbError, KIND_ARRAY, KIND_OBJECT, KIND_SCALAR, KIND_SHIFT,
-  MAX_JSON_DEPTH, OFF_MASK, TAG_CONTAINER, TAG_FALSE, TAG_INT64, TAG_NULL, TAG_NUMBER, TAG_SHIFT,
-  TAG_STRING, TAG_TRUE,
+  MAX_JSON_DEPTH, TAG_CONTAINER, TAG_FALSE, TAG_INT64, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_TRUE,
+  build::encode_jentry,
   escape::{JsonSink, write_escaped_json_sink},
   num_cmp::write_canonical_decimal_text,
   reader::{JsonbContainer, JsonbRef, JsonbValRef},
@@ -25,15 +25,19 @@ pub fn render_raw_to_string(raw: &[u8]) -> Result<String, JsonbError> {
 
 impl JsonbRef<'_> {
   /// Formats the document as canonical UTF-8 JSON text into a byte buffer.
+  ///
+  /// Rolls back `out` to its prior length if rendering fails.
   #[inline]
-  pub fn write_json(&self, out: &mut Vec<u8>) {
-    self.container().write_json(out);
+  pub fn write_json(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
+    self.container().write_json(out)
   }
 
   /// Formats the document as canonical UTF-8 JSON text into a `String`.
+  ///
+  /// Rolls back `out` to its prior length if rendering fails.
   #[inline]
-  pub fn write_json_string(&self, out: &mut String) {
-    self.container().write_json_string(out);
+  pub fn write_json_string(&self, out: &mut String) -> Result<(), JsonbError> {
+    self.container().write_json_string(out)
   }
 
   /// Formats the document into a byte buffer while enforcing [`MAX_JSON_DEPTH`]
@@ -64,34 +68,49 @@ impl JsonbRef<'_> {
   /// and object keys are already stored in canonical order. The form is not
   /// order-preserving and must never back range or sort pushdown.
   #[inline]
-  pub fn write_canonical_key(&self, out: &mut Vec<u8>) {
-    self.container().write_canonical_json(out, 0);
+  pub fn write_canonical_key(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
+    let saved = out.len();
+    let res = self.container().write_canonical_json(out, 0);
+    if res.is_err() {
+      out.truncate(saved);
+    }
+    res
   }
 }
 
 impl JsonbContainer<'_> {
   /// Formats the container as canonical UTF-8 JSON text into a byte buffer.
   #[inline]
-  pub fn write_json(&self, out: &mut Vec<u8>) {
-    let _ = self.try_write_json_sink(out, 0);
+  pub fn write_json(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
+    self.try_write_json(out)
   }
 
   /// Formats the container as canonical UTF-8 JSON text into a `String`.
   #[inline]
-  pub fn write_json_string(&self, out: &mut String) {
-    let _ = self.try_write_json_sink(out, 0);
+  pub fn write_json_string(&self, out: &mut String) -> Result<(), JsonbError> {
+    self.try_write_json_string(out)
   }
 
   /// Formats the container into a byte buffer while enforcing [`MAX_JSON_DEPTH`].
   #[inline]
   pub fn try_write_json(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
-    self.try_write_json_sink(out, 0)
+    let saved = out.len();
+    let res = self.try_write_json_sink(out, 0);
+    if res.is_err() {
+      out.truncate(saved);
+    }
+    res
   }
 
   /// Formats the container into a `String` while enforcing [`MAX_JSON_DEPTH`].
   #[inline]
   pub fn try_write_json_string(&self, out: &mut String) -> Result<(), JsonbError> {
-    self.try_write_json_sink(out, 0)
+    let saved = out.len();
+    let res = self.try_write_json_sink(out, 0);
+    if res.is_err() {
+      out.truncate(saved);
+    }
+    res
   }
 
   pub(crate) fn try_write_json_sink(
@@ -145,16 +164,21 @@ impl JsonbContainer<'_> {
   }
 
   /// Writes a canonical byte form whose equality matches [`Ord`].
-  pub(crate) fn write_canonical_json(&self, out: &mut Vec<u8>, depth: usize) {
+  pub(crate) fn write_canonical_json(
+    &self,
+    out: &mut Vec<u8>,
+    depth: usize,
+  ) -> Result<(), JsonbError> {
     if depth >= MAX_JSON_DEPTH {
-      return;
+      return Err(JsonbError::DepthExceeded);
     }
     let (kind_tag, count) = self.header();
     match kind_tag {
       KIND_SCALAR => {
-        if let Some(val) = self.scalar_val() {
-          val.write_canonical_json(out, depth);
-        }
+        let val = self
+          .scalar_val()
+          .ok_or(JsonbError::InvalidBinary("missing scalar entry"))?;
+        val.write_canonical_json(out, depth)
       }
       KIND_ARRAY => {
         out.push(b'[');
@@ -162,11 +186,13 @@ impl JsonbContainer<'_> {
           if idx != 0 {
             out.push(b',');
           }
-          if let Some(item) = self.entry(idx) {
-            item.write_canonical_json(out, depth + 1);
-          }
+          let item = self
+            .entry(idx)
+            .ok_or(JsonbError::InvalidBinary("truncated array entry"))?;
+          item.write_canonical_json(out, depth + 1)?;
         }
         out.push(b']');
+        Ok(())
       }
       KIND_OBJECT => {
         out.push(b'{');
@@ -174,15 +200,17 @@ impl JsonbContainer<'_> {
           if idx != 0 {
             out.push(b',');
           }
-          if let Some((key, val)) = self.object_pair(idx) {
-            write_escaped_json_sink(key, out);
-            out.push(b':');
-            val.write_canonical_json(out, depth + 1);
-          }
+          let (key, val) = self.object_pair(idx).ok_or(JsonbError::InvalidBinary(
+            "truncated or invalid object pair",
+          ))?;
+          write_escaped_json_sink(key, out);
+          out.push(b':');
+          val.write_canonical_json(out, depth + 1)?;
         }
         out.push(b'}');
+        Ok(())
       }
-      _ => {}
+      _ => Err(JsonbError::InvalidBinary("unknown container kind")),
     }
   }
 }
@@ -190,73 +218,85 @@ impl JsonbContainer<'_> {
 impl JsonbValRef<'_> {
   /// Appends `->>` / `#>>` text form to `out`.
   ///
-  /// Returns `false` when the value is JSON `null`.
-  pub fn write_text(&self, out: &mut Vec<u8>) -> bool {
+  /// Returns `Ok(false)` when the value is JSON `null`. Rolls back `out` on error.
+  pub fn write_text(&self, out: &mut Vec<u8>) -> Result<bool, JsonbError> {
     match self.tag {
-      TAG_NULL => return false,
+      TAG_NULL => return Ok(false),
       TAG_STRING => out.extend_from_slice(self.data),
-      _ => self.write_json(out),
+      _ => self.write_json(out)?,
     }
-    true
+    Ok(true)
   }
 
   /// Builds a standalone owned document for `->` / `#>`.
   ///
   /// The bytes are produced by the validated reader, so they need no second
   /// structural validation.
-  pub fn to_doc(&self) -> JsonbDoc {
+  pub fn to_doc(&self) -> Result<JsonbDoc, JsonbError> {
     let mut out = Vec::with_capacity(self.data.len().saturating_add(9));
-    self.write_root_bin(&mut out);
-    JsonbDoc::from_validated(LocalHipByt::from(out))
+    self.write_root_bin(&mut out)?;
+    Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))
   }
 
-  /// Writes a standalone root binary document into `out` and borrows it back.
+  /// Appends a standalone root binary document into `out` and borrows only the
+  /// newly written slice back.
   ///
-  /// This is the controlled constructor for a [`JsonbRef`] over caller-owned
-  /// storage: the bytes come from this already validated value, so the view
-  /// needs no second structural validation.
-  pub fn write_root_bin_ref<'a>(&self, out: &'a mut Vec<u8>) -> JsonbRef<'a> {
-    self.write_root_bin(out);
-    JsonbRef::from_doc_validated(out.as_slice())
+  /// Any pre-existing prefix bytes in `out` remain untouched and outside the
+  /// returned [`JsonbRef`].
+  pub fn write_root_bin_ref<'a>(&self, out: &'a mut Vec<u8>) -> Result<JsonbRef<'a>, JsonbError> {
+    let start = out.len();
+    self.write_root_bin(out)?;
+    Ok(JsonbRef::from_doc_validated(&out[start..]))
   }
 
-  /// Writes a standalone root binary `[JSONB_BIN_MAGIC, ...]` document for `->` / `#>`.
-  pub fn write_root_bin(&self, out: &mut Vec<u8>) {
-    out.push(JSONB_BIN_MAGIC);
+  /// Appends a standalone root binary `[JSONB_BIN_MAGIC, ...]` document for `->` / `#>`.
+  pub fn write_root_bin(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
     if self.tag == TAG_CONTAINER {
+      out.push(JSONB_BIN_MAGIC);
       out.extend_from_slice(self.data);
-      return;
+      return Ok(());
     }
     let header = (KIND_SCALAR << KIND_SHIFT) | 1;
-    let payload_len = u32::try_from(self.data.len()).unwrap_or(OFF_MASK) & OFF_MASK;
-    let entry = (self.tag << TAG_SHIFT) | payload_len;
+    let entry = encode_jentry(self.entry_tag(), self.data.len())?;
+    out.push(JSONB_BIN_MAGIC);
     out.extend_from_slice(&header.to_le_bytes());
     out.extend_from_slice(&entry.to_le_bytes());
     out.extend_from_slice(self.data);
+    Ok(())
   }
 
   /// Formats this value as canonical JSON UTF-8 text into a byte buffer.
   #[inline]
-  pub fn write_json(&self, out: &mut Vec<u8>) {
-    let _ = self.try_write_json_sink(out, 0);
+  pub fn write_json(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
+    self.try_write_json(out)
   }
 
   /// Formats this value as canonical JSON UTF-8 text into a `String`.
   #[inline]
-  pub fn write_json_string(&self, out: &mut String) {
-    let _ = self.try_write_json_sink(out, 0);
+  pub fn write_json_string(&self, out: &mut String) -> Result<(), JsonbError> {
+    self.try_write_json_string(out)
   }
 
   /// Formats this value into a byte buffer while enforcing [`MAX_JSON_DEPTH`].
   #[inline]
   pub fn try_write_json(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
-    self.try_write_json_sink(out, 0)
+    let saved = out.len();
+    let res = self.try_write_json_sink(out, 0);
+    if res.is_err() {
+      out.truncate(saved);
+    }
+    res
   }
 
   /// Formats this value into a `String` while enforcing [`MAX_JSON_DEPTH`].
   #[inline]
   pub fn try_write_json_string(&self, out: &mut String) -> Result<(), JsonbError> {
-    self.try_write_json_sink(out, 0)
+    let saved = out.len();
+    let res = self.try_write_json_sink(out, 0);
+    if res.is_err() {
+      out.truncate(saved);
+    }
+    res
   }
 
   pub(crate) fn try_write_json_sink(
@@ -290,29 +330,35 @@ impl JsonbValRef<'_> {
   }
 
   /// Writes the canonical equality key form of this value.
-  pub(crate) fn write_canonical_json(&self, out: &mut Vec<u8>, depth: usize) {
+  pub(crate) fn write_canonical_json(
+    &self,
+    out: &mut Vec<u8>,
+    depth: usize,
+  ) -> Result<(), JsonbError> {
     if depth > MAX_JSON_DEPTH {
-      return;
+      return Err(JsonbError::DepthExceeded);
     }
     match self.tag {
       TAG_NULL => out.extend_from_slice(b"null"),
       TAG_FALSE => out.extend_from_slice(b"false"),
       TAG_TRUE => out.extend_from_slice(b"true"),
       TAG_INT64 => {
-        if let Some(val) = self.as_i64() {
-          write_canonical_decimal_text(Buffer::new().format(val).as_bytes(), out);
-        }
+        let val = self
+          .as_i64()
+          .ok_or(JsonbError::InvalidBinary("int64 entry must be 8 bytes"))?;
+        write_canonical_decimal_text(Buffer::new().format(val).as_bytes(), out);
       }
       TAG_NUMBER => write_canonical_decimal_text(self.data, out),
       TAG_STRING => {
-        if let Ok(text) = from_utf8(self.data) {
-          write_escaped_json_sink(text, out);
-        }
+        let text = from_utf8(self.data)
+          .map_err(|_| JsonbError::InvalidBinary("invalid utf-8 in string entry"))?;
+        write_escaped_json_sink(text, out);
       }
       TAG_CONTAINER => {
-        JsonbContainer::from_validated(self.data).write_canonical_json(out, depth);
+        JsonbContainer::from_validated(self.data).write_canonical_json(out, depth)?;
       }
-      _ => {}
+      _ => return Err(JsonbError::InvalidBinary("unknown jentry tag")),
     }
+    Ok(())
   }
 }

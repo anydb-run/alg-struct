@@ -7,7 +7,13 @@ use roaring::RoaringBitmap;
 
 use crate::error::ShardErr;
 
+/// Default maximum number of shards allocated by [`ShardedDocSet::universe`].
+pub const DEFAULT_MAX_UNIVERSE_CHUNKS: usize = 65_536;
+
 /// Set of 64-bit document identifiers partitioned into `2^CHUNK_BITS`-sized shards.
+///
+/// Every stored shard bitmap is guaranteed to be non-empty and to contain only
+/// offsets in `0..=Self::MAX_OFFSET`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShardedDocSet<const CHUNK_BITS: u32 = 16> {
   chunk_li: BTreeMap<u64, RoaringBitmap>,
@@ -22,21 +28,18 @@ impl<const CHUNK_BITS: u32> Default for ShardedDocSet<CHUNK_BITS> {
 
 impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
   /// Number of document identifiers addressable within a single shard.
-  pub const SHARD_DOC_CNT: u64 = {
-    assert!(
-      CHUNK_BITS >= 1 && CHUNK_BITS <= 32,
-      "CHUNK_BITS must be in 1..=32 so offsets fit in u32"
-    );
-    1_u64 << CHUNK_BITS
-  };
+  ///
+  /// Compile-time bounds check requires `CHUNK_BITS` to be in `1..=32` so all
+  /// shard-local offsets fit in `u32`.
+  pub const SHARD_DOC_CNT: u64 = [1_u64 << (if CHUNK_BITS <= 32 { CHUNK_BITS } else { 32 })]
+    [(CHUNK_BITS == 0 || CHUNK_BITS > 32) as usize];
 
   /// Inclusive maximum shard-local offset (`SHARD_DOC_CNT - 1`).
   pub const MAX_OFFSET: u64 = Self::SHARD_DOC_CNT - 1;
 
   /// Creates an empty sharded document set.
   #[inline]
-  pub fn new() -> Self {
-    let _ = Self::SHARD_DOC_CNT;
+  pub const fn new() -> Self {
     Self {
       chunk_li: BTreeMap::new(),
     }
@@ -103,6 +106,26 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
 
   /// Intersects `self` with `other` in place, shard by shard.
   pub fn and_assign(&mut self, other: &Self) {
+    if self.chunk_li.is_empty() {
+      return;
+    }
+    if other.chunk_li.is_empty() {
+      self.chunk_li.clear();
+      return;
+    }
+    if other.chunk_li.len().saturating_mul(4) < self.chunk_li.len() {
+      let mut out = BTreeMap::new();
+      for (&chunk, other_bitmap) in &other.chunk_li {
+        if let Some(mut self_bitmap) = self.chunk_li.remove(&chunk) {
+          self_bitmap &= other_bitmap;
+          if !self_bitmap.is_empty() {
+            out.insert(chunk, self_bitmap);
+          }
+        }
+      }
+      self.chunk_li = out;
+      return;
+    }
     self
       .chunk_li
       .retain(|chunk, bitmap| match other.chunk_li.get(chunk) {
@@ -116,6 +139,9 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
 
   /// Unions `other` into `self` in place, shard by shard.
   pub fn or_assign(&mut self, other: &Self) {
+    if other.chunk_li.is_empty() {
+      return;
+    }
     for (chunk, bitmap) in &other.chunk_li {
       self
         .chunk_li
@@ -127,6 +153,20 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
 
   /// Removes every document identifier present in `other` from `self`.
   pub fn difference_assign(&mut self, other: &Self) {
+    if self.chunk_li.is_empty() || other.chunk_li.is_empty() {
+      return;
+    }
+    if other.chunk_li.len().saturating_mul(4) < self.chunk_li.len() {
+      for (&chunk, other_bitmap) in &other.chunk_li {
+        if let btree_map::Entry::Occupied(mut entry) = self.chunk_li.entry(chunk) {
+          *entry.get_mut() -= other_bitmap;
+          if entry.get().is_empty() {
+            entry.remove();
+          }
+        }
+      }
+      return;
+    }
     self
       .chunk_li
       .retain(|chunk, bitmap| match other.chunk_li.get(chunk) {
@@ -138,10 +178,22 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
       });
   }
 
-  /// Builds the dense universe set `0..=max_doc_id`.
-  pub fn universe(max_doc_id: u64) -> Self {
-    let mut out = Self::new();
+  /// Builds the dense universe set `0..=max_doc_id`, bounded by [`DEFAULT_MAX_UNIVERSE_CHUNKS`].
+  pub fn universe(max_doc_id: u64) -> Result<Self, ShardErr> {
+    Self::universe_with_limit(max_doc_id, DEFAULT_MAX_UNIVERSE_CHUNKS)
+  }
+
+  /// Builds the dense universe set `0..=max_doc_id`, rejecting allocations exceeding `max_chunks`.
+  pub fn universe_with_limit(max_doc_id: u64, max_chunks: usize) -> Result<Self, ShardErr> {
     let (last_chunk, last_off) = Self::split(max_doc_id);
+    let chunk_cnt = last_chunk.saturating_add(1);
+    if last_chunk >= max_chunks as u64 {
+      return Err(ShardErr::ShardLimitExceeded {
+        chunk_cnt,
+        max_chunks,
+      });
+    }
+    let mut out = Self::new();
     let full_last = Self::MAX_OFFSET as u32;
     for chunk in 0..=last_chunk {
       let last = if chunk == last_chunk {
@@ -155,7 +207,7 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
         out.chunk_li.insert(chunk, bitmap);
       }
     }
-    out
+    Ok(out)
   }
 
   /// Returns `true` if `chunk` has a populated shard bitmap.
@@ -168,6 +220,12 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
   #[inline]
   pub fn chunk(&self, chunk: u64) -> Option<&RoaringBitmap> {
     self.chunk_li.get(&chunk)
+  }
+
+  /// Removes and returns the bitmap stored for `chunk`, if present.
+  #[inline]
+  pub fn take_chunk(&mut self, chunk: u64) -> Option<RoaringBitmap> {
+    self.chunk_li.remove(&chunk)
   }
 
   /// Unions a shard-local `bitmap` into `chunk`, ignoring empty inputs and
@@ -193,21 +251,77 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
     Ok(())
   }
 
+  /// Mutates one shard bitmap in place through `f`, automatically clamping any
+  /// out-of-range offsets, pruning empty shards, and reporting [`ShardErr::OffsetOutOfRange`]
+  /// if `f` inserted an offset greater than [`Self::MAX_OFFSET`].
+  pub fn update_chunk(
+    &mut self,
+    chunk: u64,
+    f: impl FnOnce(&mut RoaringBitmap),
+  ) -> Result<(), ShardErr> {
+    let mut bitmap = match self.chunk_li.remove(&chunk) {
+      Some(bm) => bm,
+      None => RoaringBitmap::new(),
+    };
+    f(&mut bitmap);
+    let oob = strip_out_of_range(&mut bitmap, Self::MAX_OFFSET);
+    if !bitmap.is_empty() {
+      self.chunk_li.insert(chunk, bitmap);
+    }
+    if let Some(offset) = oob {
+      return Err(ShardErr::OffsetOutOfRange {
+        offset,
+        max_offset: Self::MAX_OFFSET,
+      });
+    }
+    Ok(())
+  }
+
+  /// Mutates populated shards in ascending order through `f`, enforcing
+  /// `offset <= Self::MAX_OFFSET` and pruning emptied shards before returning.
+  pub fn update_chunks(
+    &mut self,
+    mut f: impl FnMut(u64, &mut RoaringBitmap),
+  ) -> Result<(), ShardErr> {
+    let mut oob: Option<u64> = None;
+    self.chunk_li.retain(|&chunk, bitmap| {
+      f(chunk, bitmap);
+      if let Some(offset) = strip_out_of_range(bitmap, Self::MAX_OFFSET) {
+        oob.get_or_insert(offset);
+      }
+      !bitmap.is_empty()
+    });
+    if let Some(offset) = oob {
+      return Err(ShardErr::OffsetOutOfRange {
+        offset,
+        max_offset: Self::MAX_OFFSET,
+      });
+    }
+    Ok(())
+  }
+
   /// Iterates `(chunk_id, bitmap)` pairs in ascending shard order.
   #[inline]
   pub fn chunks(&self) -> btree_map::Iter<'_, u64, RoaringBitmap> {
     self.chunk_li.iter()
   }
 
-  /// Iterates mutable `(chunk_id, bitmap)` pairs in ascending shard order.
+  /// Retains only populated shards satisfying predicate `f`.
   #[inline]
-  pub fn chunks_mut(&mut self) -> btree_map::IterMut<'_, u64, RoaringBitmap> {
-    self.chunk_li.iter_mut()
+  pub fn retain_chunks(&mut self, mut f: impl FnMut(u64, &RoaringBitmap) -> bool) {
+    self
+      .chunk_li
+      .retain(|&chunk, bitmap| !bitmap.is_empty() && f(chunk, bitmap));
   }
+}
 
-  /// Retains only the shards satisfying predicate `f`.
-  #[inline]
-  pub fn retain_chunks(&mut self, f: impl FnMut(&u64, &mut RoaringBitmap) -> bool) {
-    self.chunk_li.retain(f);
+fn strip_out_of_range(bitmap: &mut RoaringBitmap, max_offset: u64) -> Option<u64> {
+  if let Some(max_off) = bitmap.max().map(u64::from)
+    && max_off > max_offset
+  {
+    let first_invalid = (max_offset as u32).saturating_add(1);
+    bitmap.remove_range(first_invalid..=u32::MAX);
+    return Some(max_off);
   }
+  None
 }

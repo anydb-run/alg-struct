@@ -3,9 +3,9 @@
 use sonic_rs::{JsonContainerTrait, JsonType, JsonValueTrait, Value};
 
 use crate::{
-  JsonbError, KIND_ARRAY, KIND_OBJECT, KIND_SCALAR, KIND_SHIFT, MAX_JSON_DEPTH, TAG_CONTAINER,
-  TAG_FALSE, TAG_INT64, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_TRUE,
-  build::{pack_header, pack_jentry, sort_dedup_pairs},
+  JsonbError, KIND_SCALAR, KIND_SHIFT, MAX_JSON_DEPTH, TAG_CONTAINER, TAG_FALSE, TAG_INT64,
+  TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_TRUE,
+  build::{pack_jentry, sort_dedup_pairs, write_array_block, write_sorted_object_block},
 };
 
 pub(crate) fn encode_value(
@@ -39,62 +39,20 @@ fn encode_container(value: &Value, out: &mut Vec<u8>, depth: usize) -> Result<()
   }
   if let Some(arr) = value.as_array() {
     let count = arr.len();
-    let header = pack_header(KIND_ARRAY, count)?;
-    out.extend_from_slice(&header.to_le_bytes());
-    let table_start = out.len();
-    let table_len = count.checked_mul(4).ok_or(JsonbError::OffsetOverflow)?;
-    out.resize(
-      table_start
-        .checked_add(table_len)
-        .ok_or(JsonbError::OffsetOverflow)?,
-      0,
-    );
-    let payload_start = out.len();
-    for (idx, item) in arr.into_iter().enumerate() {
-      let tag = write_any_payload(item, out, depth + 1)?;
-      let cumulative_end = out.len() - payload_start;
-      let entry = pack_jentry(tag, cumulative_end)?;
-      let pos = table_start + idx * 4;
-      out[pos..pos + 4].copy_from_slice(&entry.to_le_bytes());
-    }
-    return Ok(());
+    let mut iter = arr.into_iter();
+    return write_array_block(count, out, depth, |_, buf, child_depth| {
+      let item = iter
+        .next()
+        .ok_or(JsonbError::InvalidText("jsonb array element missing"))?;
+      write_any_payload(item, buf, child_depth)
+    });
   }
   let Some(obj) = value.as_object() else {
     return Err(JsonbError::InvalidText("expected jsonb container"));
   };
   let mut pair_li: Vec<(&str, &Value)> = obj.iter().collect();
   sort_dedup_pairs(&mut pair_li);
-  let count = pair_li.len();
-  let header = pack_header(KIND_OBJECT, count)?;
-  out.extend_from_slice(&header.to_le_bytes());
-  let table_start = out.len();
-  let jentry_cnt = count.checked_mul(2).ok_or(JsonbError::CountOverflow)?;
-  let table_len = jentry_cnt
-    .checked_mul(4)
-    .ok_or(JsonbError::OffsetOverflow)?;
-  out.resize(
-    table_start
-      .checked_add(table_len)
-      .ok_or(JsonbError::OffsetOverflow)?,
-    0,
-  );
-  let payload_start = out.len();
-
-  for (idx, (key, _)) in pair_li.iter().enumerate() {
-    out.extend_from_slice(key.as_bytes());
-    let cumulative_end = out.len() - payload_start;
-    let entry = pack_jentry(TAG_STRING, cumulative_end)?;
-    let pos = table_start + idx * 4;
-    out[pos..pos + 4].copy_from_slice(&entry.to_le_bytes());
-  }
-  for (idx, (_, val)) in pair_li.iter().enumerate() {
-    let tag = write_any_payload(val, out, depth + 1)?;
-    let cumulative_end = out.len() - payload_start;
-    let entry = pack_jentry(tag, cumulative_end)?;
-    let pos = table_start + (count + idx) * 4;
-    out[pos..pos + 4].copy_from_slice(&entry.to_le_bytes());
-  }
-  Ok(())
+  write_sorted_object_block(pair_li, out, depth, write_any_payload)
 }
 
 fn write_any_payload(value: &Value, out: &mut Vec<u8>, depth: usize) -> Result<u32, JsonbError> {

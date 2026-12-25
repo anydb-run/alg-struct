@@ -1,7 +1,7 @@
 use jsonb_doc::{
   JSONB_BIN_MAGIC, JsonbDoc, JsonbError, JsonbKind, JsonbRef, JsonbTag, MAX_CONTAINER_COUNT,
-  MAX_CONTAINER_PAYLOAD, MAX_JSON_DEPTH, build_array_with, build_object_with, build_scalar_with,
-  render_raw_to_string, write_embedded_jsonb,
+  MAX_CONTAINER_PAYLOAD, MAX_JSON_DEPTH, build_array_with, encode_jentry, render_raw_to_string,
+  write_array_with, write_embedded_jsonb,
 };
 
 const KIND_SHIFT: u32 = 30;
@@ -14,13 +14,20 @@ const TAG_NUMBER: u32 = 4;
 const TAG_STRING: u32 = 5;
 const TAG_CONTAINER: u32 = 6;
 
+fn checked_u32(val: usize) -> u32 {
+  let Ok(v) = u32::try_from(val) else {
+    panic!("test length {val} exceeds u32");
+  };
+  v
+}
+
 fn build_deep_binary_array(levels: usize) -> Vec<u8> {
   let mut inner = Vec::new();
   inner.extend_from_slice(&(KIND_ARRAY << KIND_SHIFT).to_le_bytes());
   for _ in 1..levels {
     let mut outer = Vec::with_capacity(8 + inner.len());
     outer.extend_from_slice(&((KIND_ARRAY << KIND_SHIFT) | 1).to_le_bytes());
-    let len_u32 = u32::try_from(inner.len()).unwrap_or(u32::MAX);
+    let len_u32 = checked_u32(inner.len());
     outer.extend_from_slice(&((TAG_CONTAINER << TAG_SHIFT) | len_u32).to_le_bytes());
     outer.extend_from_slice(&inner);
     inner = outer;
@@ -42,7 +49,7 @@ fn scalar_container_block(value: i64) -> Vec<u8> {
 fn number_scalar_doc(payload: &[u8]) -> Vec<u8> {
   let mut raw = vec![JSONB_BIN_MAGIC];
   raw.extend_from_slice(&((KIND_SCALAR << KIND_SHIFT) | 1).to_le_bytes());
-  let len_u32 = u32::try_from(payload.len()).unwrap_or(u32::MAX);
+  let len_u32 = checked_u32(payload.len());
   raw.extend_from_slice(&((TAG_NUMBER << TAG_SHIFT) | len_u32).to_le_bytes());
   raw.extend_from_slice(payload);
   raw
@@ -135,61 +142,107 @@ fn count_and_offset_limits_reject_without_truncation() {
   });
   assert_eq!(count_err, Err(JsonbError::CountOverflow));
 
-  // Allocate one zeroed OS-paged buffer once so `extend_from_slice` lowers to `memcpy`.
-  let pad = vec![0_u8; MAX_CONTAINER_PAYLOAD + 1];
-
-  let scalar_err = build_scalar_with(|out| {
-    out.extend_from_slice(&pad);
-    Ok::<_, JsonbError>(JsonbTag::String)
+  let mut buf = Vec::new();
+  let write_count_err = write_array_with(MAX_CONTAINER_COUNT + 1, &mut buf, 0, |_, _, _| {
+    Ok::<_, JsonbError>(JsonbTag::Null)
   });
-  assert_eq!(scalar_err, Err(JsonbError::OffsetOverflow));
+  assert_eq!(write_count_err, Err(JsonbError::CountOverflow));
+  assert!(buf.is_empty());
 
-  let array_off_err = build_array_with(2, |idx, out, _| {
-    if idx == 0 {
-      out.extend_from_slice(&1_i64.to_le_bytes());
-      Ok::<_, JsonbError>(JsonbTag::Int64)
-    } else {
-      out.extend_from_slice(&pad[..MAX_CONTAINER_PAYLOAD - 7]);
-      Ok::<_, JsonbError>(JsonbTag::String)
-    }
-  });
-  assert_eq!(array_off_err, Err(JsonbError::OffsetOverflow));
-
-  let obj_off_err = build_object_with([("a", 0_usize), ("b", 1)], |which, out, _| {
-    if which == 0 {
-      out.extend_from_slice(&1_i64.to_le_bytes());
-      Ok::<_, JsonbError>(JsonbTag::Int64)
-    } else {
-      // Two 1-byte keys ("a", "b") plus an 8-byte Int64 already use 10 payload bytes.
-      out.extend_from_slice(&pad[..MAX_CONTAINER_PAYLOAD - 9]);
-      Ok::<_, JsonbError>(JsonbTag::String)
-    }
-  });
-  assert_eq!(obj_off_err, Err(JsonbError::OffsetOverflow));
+  let Ok(max_entry) = encode_jentry(JsonbTag::String, MAX_CONTAINER_PAYLOAD) else {
+    panic!("MAX_CONTAINER_PAYLOAD should encode cleanly");
+  };
+  assert_eq!(
+    max_entry & (MAX_CONTAINER_PAYLOAD as u32),
+    MAX_CONTAINER_PAYLOAD as u32
+  );
+  assert_eq!(
+    encode_jentry(JsonbTag::String, MAX_CONTAINER_PAYLOAD + 1),
+    Err(JsonbError::OffsetOverflow)
+  );
+  assert_eq!(
+    encode_jentry(JsonbTag::Number, usize::MAX),
+    Err(JsonbError::OffsetOverflow)
+  );
 }
 
 #[test]
-fn binary_validation_rejects_corruption_and_render_never_swallows_errors() {
+fn write_root_bin_ref_ignores_dirty_prefix_bytes() -> Result<(), JsonbError> {
+  let doc = JsonbDoc::from_json_str("null")?;
+  let dirty_prefix = [0xAA_u8, 0x01, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00, 0xC0];
+  let mut buf = dirty_prefix.to_vec();
+  let view = doc.as_ref().as_value().write_root_bin_ref(&mut buf)?;
+  assert_eq!(view.kind(), JsonbKind::Null);
+  assert_eq!(view.depth(), 1);
+  assert_eq!(view.try_to_json_string()?, "null");
+  assert_eq!(&buf[..dirty_prefix.len()], &dirty_prefix);
+
+  let nested = JsonbDoc::from_json_str(r#"{"k":[1,2]}"#)?;
+  let Some(arr_val) = nested.as_ref().get_key("k") else {
+    panic!("expected array value");
+  };
+  let nested_view = arr_val.write_root_bin_ref(&mut buf)?;
+  assert_eq!(nested_view.kind(), JsonbKind::Array);
+  assert_eq!(nested_view.depth(), 1);
+  assert_eq!(nested_view.try_to_json_string()?, "[1,2]");
+  assert_eq!(arr_val.to_doc()?.to_json_string(), "[1,2]");
+  Ok(())
+}
+
+#[test]
+fn deep_64_level_large_array_containment_handles_edge_depth() -> Result<(), JsonbError> {
+  let prefix = "[".repeat(MAX_JSON_DEPTH);
+  let suffix = "]".repeat(MAX_JSON_DEPTH);
+  let nums_left: Vec<String> = (0..300).map(|i| i.to_string()).collect();
+  let nums_right: Vec<String> = (0..10).map(|i| format!("{i}.0")).collect();
+  let left = JsonbDoc::from_json_str(&format!("{prefix}{}{suffix}", nums_left.join(",")))?;
+  let right = JsonbDoc::from_json_str(&format!("{prefix}{}{suffix}", nums_right.join(",")))?;
+  let miss = JsonbDoc::from_json_str(&format!("{prefix}999{suffix}"))?;
+  assert_eq!(left.as_ref().depth(), MAX_JSON_DEPTH);
+  assert!(left.as_ref().contains(right.as_ref()));
+  assert!(!left.as_ref().contains(miss.as_ref()));
+  Ok(())
+}
+
+#[test]
+fn binary_validation_rejects_corruption_with_exact_errors() {
   let Ok(doc) = JsonbDoc::from_json_str(r#"{"a":[1,2,3]}"#) else {
     panic!("valid json should build");
   };
   let raw = doc.as_bytes();
-  assert!(JsonbRef::try_from_bytes(&raw[..raw.len() - 1]).is_err());
+  assert_eq!(
+    JsonbRef::try_from_bytes(&raw[..raw.len() - 1]).unwrap_err(),
+    JsonbError::InvalidBinary("jentry offset out of bounds")
+  );
 
   let mut trailing = raw.to_vec();
   trailing.push(0);
-  assert!(JsonbRef::try_from_bytes(&trailing).is_err());
-  assert!(render_raw_to_string(&trailing).is_err());
+  assert_eq!(
+    JsonbRef::try_from_bytes(&trailing).unwrap_err(),
+    JsonbError::InvalidBinary("container length mismatch")
+  );
+  assert_eq!(
+    render_raw_to_string(&trailing),
+    Err(JsonbError::InvalidBinary("container length mismatch"))
+  );
 
   // Nested scalar wrapper is malformed.
   let block = scalar_container_block(7);
   let mut nested_scalar = vec![JSONB_BIN_MAGIC];
   nested_scalar.extend_from_slice(&((KIND_ARRAY << KIND_SHIFT) | 1).to_le_bytes());
-  let block_len = u32::try_from(block.len()).unwrap_or(0);
+  let block_len = checked_u32(block.len());
   nested_scalar.extend_from_slice(&((TAG_CONTAINER << TAG_SHIFT) | block_len).to_le_bytes());
   nested_scalar.extend_from_slice(&block);
-  assert!(JsonbRef::from_bytes(&nested_scalar).is_none());
-  assert!(render_raw_to_string(&nested_scalar).is_err());
+  assert_eq!(
+    JsonbRef::try_from_bytes(&nested_scalar).unwrap_err(),
+    JsonbError::InvalidBinary("invalid container kind or root scalar count")
+  );
+  assert_eq!(
+    render_raw_to_string(&nested_scalar),
+    Err(JsonbError::InvalidBinary(
+      "invalid container kind or root scalar count"
+    ))
+  );
 
   // Unsorted object keys ("bb" before "a") must be rejected.
   let mut unsorted_obj = vec![JSONB_BIN_MAGIC];
@@ -201,15 +254,26 @@ fn binary_validation_rejects_corruption_and_render_never_swallows_errors() {
   unsorted_obj.extend_from_slice(b"bba");
   unsorted_obj.extend_from_slice(&1_i64.to_le_bytes());
   unsorted_obj.extend_from_slice(&2_i64.to_le_bytes());
-  assert!(JsonbRef::from_bytes(&unsorted_obj).is_none());
-  assert!(render_raw_to_string(&unsorted_obj).is_err());
+  assert_eq!(
+    JsonbRef::try_from_bytes(&unsorted_obj).unwrap_err(),
+    JsonbError::InvalidBinary("unsorted or duplicate object keys")
+  );
+  assert_eq!(
+    render_raw_to_string(&unsorted_obj),
+    Err(JsonbError::InvalidBinary(
+      "unsorted or duplicate object keys"
+    ))
+  );
 
   // Invalid UTF-8 in string payload must be rejected cleanly.
   let mut bad_utf8 = vec![JSONB_BIN_MAGIC];
   bad_utf8.extend_from_slice(&((KIND_SCALAR << KIND_SHIFT) | 1).to_le_bytes());
   bad_utf8.extend_from_slice(&((TAG_STRING << TAG_SHIFT) | 2).to_le_bytes());
   bad_utf8.extend_from_slice(&[0xff, 0xfe]);
-  assert!(render_raw_to_string(&bad_utf8).is_err());
+  assert_eq!(
+    render_raw_to_string(&bad_utf8),
+    Err(JsonbError::InvalidBinary("invalid utf-8 in string entry"))
+  );
 }
 
 #[test]
@@ -222,12 +286,15 @@ fn number_scalar_requires_valid_json_token_and_rejects_raw_magic() {
     assert_eq!(parsed.kind(), JsonbKind::Number);
   }
   for invalid in [b"01".as_slice(), b"+1", b"1 2", b"1.", b".5", b"1e", b"1e+"] {
-    assert!(JsonbRef::from_bytes(&number_scalar_doc(invalid)).is_none());
+    assert_eq!(
+      JsonbRef::try_from_bytes(&number_scalar_doc(invalid)).unwrap_err(),
+      JsonbError::InvalidBinary("invalid number token payload")
+    );
   }
 
   // Client text starting with `JSONB_BIN_MAGIC` is never treated as binary.
-  assert!(matches!(
+  assert_eq!(
     JsonbDoc::from_json_bytes(b"\x01\x00\x00\x00\x40GARBAGE"),
-    Err(JsonbError::InvalidText(_))
-  ));
+    Err(JsonbError::InvalidText("invalid jsonb text document"))
+  );
 }

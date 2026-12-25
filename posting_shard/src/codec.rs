@@ -17,13 +17,24 @@ pub const CODEC_ELIAS_FANO: u8 = 3;
 /// Default cardinality threshold below which [`encode_shard`] evaluates `EliasFano`.
 pub const DEFAULT_MAX_EF_CARD: u64 = 2_048;
 
+/// Hard upper bound on cardinality evaluated for `EliasFano` compression in [`encode_shard`].
+pub const MAX_EF_EVAL_CARD: u64 = 65_536;
+
+/// Fixed wire header size (in bytes) of an `EliasFano` payload.
+const EF_HEADER_LEN: usize = 32;
+
 /// Encodes one posting shard, choosing `EliasFano` deterministically when the
-/// cardinality is within `1..=max_ef_card` and its byte size is strictly smaller
-/// than the serialized `RoaringBitmap`.
+/// cardinality is within `1..=max_ef_card.min(MAX_EF_EVAL_CARD)` and its byte
+/// size is strictly smaller than the serialized `RoaringBitmap`.
 pub fn encode_shard(bitmap: &RoaringBitmap, max_ef_card: u64) -> Result<Vec<u8>, ShardErr> {
   let roaring_size = bitmap.serialized_size();
   let card = bitmap.len();
-  if card > 0 && card <= max_ef_card {
+  let ef_cap = max_ef_card.min(MAX_EF_EVAL_CARD);
+  if roaring_size > EF_HEADER_LEN
+    && card > 0
+    && card <= ef_cap
+    && EF_HEADER_LEN + 8 + (card as usize).div_ceil(64) * 8 < roaring_size
+  {
     let sorted: Vec<u32> = bitmap.iter().collect();
     let ef = EliasFano::from_sorted_u32(&sorted)
       .map_err(|_| ShardErr::Corrupt("eliasfano encode input"))?;
@@ -44,17 +55,18 @@ pub fn encode_shard(bitmap: &RoaringBitmap, max_ef_card: u64) -> Result<Vec<u8>,
   Ok(out)
 }
 
-/// Decodes and validates one compressed posting shard, rejecting any offset
-/// strictly greater than `max_offset` (or exceeding `u32::MAX`).
+/// Decodes and validates one compressed posting shard, rejecting duplicate
+/// offsets and any offset strictly greater than `max_offset` (or `u32::MAX`).
 pub fn decode_shard(raw: &[u8], max_offset: u64) -> Result<RoaringBitmap, ShardErr> {
   match posting(raw, max_offset)? {
     Posting::Bitmap(bitmap) => Ok(bitmap),
-    Posting::Sparse(ef) => Ok(ef.iter().map(|doc| doc as u32).collect()),
+    Posting::Sparse(ef) => decode_elias_fano_strict(ef),
   }
 }
 
 /// Intersects `candidate` in place with one encoded shard, avoiding full
-/// `RoaringBitmap` expansion for sparse `EliasFano` payloads.
+/// `RoaringBitmap` expansion for sparse `EliasFano` payloads while enforcing
+/// strict ascending offset uniqueness.
 pub fn intersect_shard(
   candidate: &mut RoaringBitmap,
   raw: &[u8],
@@ -62,7 +74,10 @@ pub fn intersect_shard(
 ) -> Result<(), ShardErr> {
   match posting(raw, max_offset)? {
     Posting::Bitmap(bitmap) => *candidate &= bitmap,
-    Posting::Sparse(ef) => *candidate = intersect_sparse(candidate, ef),
+    Posting::Sparse(ef) => {
+      ensure_strictly_increasing(ef)?;
+      *candidate = intersect_sparse(candidate, ef);
+    }
   }
   Ok(())
 }
@@ -95,6 +110,30 @@ fn posting(raw: &[u8], max_offset: u64) -> Result<Posting<'_>, ShardErr> {
     }
     _ => Err(ShardErr::UnsupportedCodec(codec)),
   }
+}
+
+fn decode_elias_fano_strict(ef: EliasFanoRef<'_>) -> Result<RoaringBitmap, ShardErr> {
+  let mut bitmap = RoaringBitmap::new();
+  let mut prev: Option<u64> = None;
+  for val in ef.iter() {
+    if prev.is_some_and(|p| val <= p) {
+      return Err(ShardErr::Corrupt("duplicate eliasfano posting offset"));
+    }
+    prev = Some(val);
+    bitmap.insert(val as u32);
+  }
+  Ok(bitmap)
+}
+
+fn ensure_strictly_increasing(ef: EliasFanoRef<'_>) -> Result<(), ShardErr> {
+  let mut prev: Option<u64> = None;
+  for val in ef.iter() {
+    if prev.is_some_and(|p| val <= p) {
+      return Err(ShardErr::Corrupt("duplicate eliasfano posting offset"));
+    }
+    prev = Some(val);
+  }
+  Ok(())
 }
 
 fn version_and_codec(raw: &[u8]) -> Result<(u8, &[u8]), ShardErr> {
