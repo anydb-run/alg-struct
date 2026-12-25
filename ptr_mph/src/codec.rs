@@ -44,9 +44,10 @@ pub(crate) fn encode_header(
 }
 
 #[inline]
-fn read_u64_le(buf: &[u8], off: usize) -> u64 {
-  let bytes: [u8; 8] = buf[off..off + 8].try_into().unwrap_or([0; 8]);
-  u64::from_le_bytes(bytes)
+fn read_u64_le(buf: &[u8], off: usize) -> Result<u64, Error> {
+  let slice = buf.get(off..off + 8).ok_or(Error::Truncated)?;
+  let bytes: [u8; 8] = slice.try_into().map_err(|_| Error::Truncated)?;
+  Ok(u64::from_le_bytes(bytes))
 }
 
 /// Strictly validates header fields, byte boundaries, and embedded Elias-Fano remap data.
@@ -58,11 +59,11 @@ pub(crate) fn validate_and_parse(buf: &[u8]) -> Result<Parsed<'_>, Error> {
     return Err(Error::InvalidFormat);
   }
 
-  let len_u64 = read_u64_le(buf, 8);
-  let bucket_u64 = read_u64_le(buf, 16);
-  let slot_u64 = read_u64_le(buf, 24);
-  let seed = read_u64_le(buf, 32);
-  let remap_len_u64 = read_u64_le(buf, 40);
+  let len_u64 = read_u64_le(buf, 8)?;
+  let bucket_u64 = read_u64_le(buf, 16)?;
+  let slot_u64 = read_u64_le(buf, 24)?;
+  let seed = read_u64_le(buf, 32)?;
+  let remap_len_u64 = read_u64_le(buf, 40)?;
 
   if bucket_u64 > MAX_BUCKET_COUNT {
     return Err(Error::InvalidLayout);

@@ -36,6 +36,57 @@ impl EliasFano {
     Self::build::<true>(val_li)
   }
 
+  /// Encodes a non-decreasing `u32` sequence without failing, clamping any non-monotonic drop.
+  pub fn from_monotone_u32(val_li: &[u32]) -> Self {
+    if val_li.is_empty() {
+      return Self {
+        len: 0,
+        low_bit: 0,
+        lower: Vec::new(),
+        upper: Vec::new(),
+        select_index: Vec::new(),
+      };
+    }
+
+    let len = val_li.len();
+    let max_val = val_li.iter().copied().max().unwrap_or(0) as u64;
+    let low_bit = calc_low_bit(max_val, len);
+    let mask = low_mask(low_bit);
+    let max_high = safe_shr(max_val, low_bit);
+
+    let lower_bits = (len as u64).saturating_mul(low_bit as u64);
+    let lower_words = lower_bits.div_ceil(64) as usize;
+    let upper_bits = len.saturating_add(max_high as usize);
+    let upper_words = upper_bits.div_ceil(64);
+    let select_len = select_sample_count(len);
+
+    let mut lower = vec![0u64; lower_words];
+    let mut upper = vec![0u64; upper_words];
+    let mut select_index = vec![0u64; select_len];
+
+    let mut bit_pos = 0usize;
+    let mut prev = 0u64;
+    let low_bit_usize = low_bit as usize;
+    for (idx, &raw) in val_li.iter().enumerate() {
+      let v = (raw as u64).max(prev);
+      prev = v;
+      pack_lower(&mut lower, &mut bit_pos, v & mask, low_bit_usize);
+      let pos = idx + (safe_shr(v, low_bit) as usize);
+      upper[pos >> 6] |= 1u64 << (pos & 63);
+      if (idx & (SELECT_STRIDE - 1)) == 0 {
+        select_index[idx / SELECT_STRIDE] = pos as u64;
+      }
+    }
+
+    Self {
+      len,
+      low_bit,
+      lower,
+      upper,
+      select_index,
+    }
+  }
+
   /// Scalar reference encoder used for parity checks and benchmarks.
   #[doc(hidden)]
   pub fn from_sorted_scalar(val_li: &[u64]) -> Result<Self, Error> {

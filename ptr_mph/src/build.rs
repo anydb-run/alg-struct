@@ -132,17 +132,8 @@ pub(crate) fn build_table(hash_li: &[u64]) -> Result<BuiltTable, Error> {
     } else {
       mix64((attempt as u64) ^ 0xA24B_AED4_963E_E407)
     };
-    if let Some((pilot_li, remap)) =
-      try_build_once(hash_li, bucket_count, slot_count, seed, bucket_fn)
-    {
-      return Ok(BuiltTable {
-        len,
-        slot_count: slot_count as u64,
-        seed,
-        bucket_fn,
-        pilot_li,
-        remap,
-      });
+    if let Some(built) = try_build_once(hash_li, bucket_count, slot_count, seed, bucket_fn)? {
+      return Ok(built);
     }
   }
 
@@ -274,7 +265,7 @@ fn try_build_once(
   slot_count: usize,
   seed: u64,
   bucket_fn: BucketFn,
-) -> Option<(Box<[u8]>, EliasFano)> {
+) -> Result<Option<BuiltTable>, Error> {
   let len = hash_li.len();
   let slot_count_u64 = slot_count as u64;
   let (start_li, bucket_hash_li, order_li, max_bucket_len) =
@@ -350,7 +341,7 @@ fn try_build_once(
       }
 
       if !found {
-        return None;
+        return Ok(None);
       }
 
       pilot_li[b] = best_pilot;
@@ -375,7 +366,7 @@ fn try_build_once(
       }
 
       if eviction > max_eviction {
-        return None;
+        return Ok(None);
       }
 
       if recent_len > 0 {
@@ -386,15 +377,22 @@ fn try_build_once(
   }
 
   let remap = build_remap(&slot_owner_li, len)?;
-  Some((pilot_li.into_boxed_slice(), remap))
+  Ok(Some(BuiltTable {
+    len,
+    slot_count: slot_count as u64,
+    seed,
+    bucket_fn,
+    pilot_li: pilot_li.into_boxed_slice(),
+    remap,
+  }))
 }
 
-fn build_remap(slot_owner_li: &[u32], len: usize) -> Option<EliasFano> {
+fn build_remap(slot_owner_li: &[u32], len: usize) -> Result<EliasFano, Error> {
   let last_overflow = slot_owner_li[len..]
     .iter()
     .rposition(|&owner| owner != NONE_BUCKET);
   let Some(last_rel) = last_overflow else {
-    return EliasFano::from_sorted(&[]).ok();
+    return EliasFano::from_sorted(&[]).map_err(|_| Error::BuildFailed);
   };
 
   let mut free_iter = slot_owner_li[..len]
@@ -406,10 +404,10 @@ fn build_remap(slot_owner_li: &[u32], len: usize) -> Option<EliasFano> {
   let mut last_val = 0u64;
   for &owner in &slot_owner_li[len..=len + last_rel] {
     if owner != NONE_BUCKET {
-      last_val = free_iter.next()?;
+      last_val = free_iter.next().ok_or(Error::BuildFailed)?;
     }
     remap_li.push(last_val);
   }
 
-  EliasFano::from_sorted(&remap_li).ok()
+  EliasFano::from_sorted(&remap_li).map_err(|_| Error::BuildFailed)
 }

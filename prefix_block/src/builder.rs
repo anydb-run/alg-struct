@@ -16,7 +16,7 @@ use crate::{
 pub struct BlockBuilder {
   restart_interval: u16,
   data: Vec<u8>,
-  restart_li: Vec<u64>,
+  restart_li: Vec<u32>,
   prev_key: Vec<u8>,
   entry_n: u32,
 }
@@ -113,7 +113,7 @@ impl BlockBuilder {
     }
 
     if is_restart {
-      self.restart_li.push(self.data.len() as u64);
+      self.restart_li.push(self.data.len() as u32);
     }
 
     self.data.reserve(added);
@@ -140,10 +140,7 @@ impl BlockBuilder {
       }
       (r_len, FLAG_U16_RESTARTS)
     } else {
-      let ef = match EliasFano::from_sorted(&self.restart_li) {
-        Ok(ef) => ef,
-        Err(_) => unreachable!(),
-      };
+      let ef = EliasFano::from_monotone_u32(&self.restart_li);
       let ef_len = ef.bytes();
       out.reserve(self.data.len() + ef_len + FOOTER_LEN);
       out.extend_from_slice(&self.data);

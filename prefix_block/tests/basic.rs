@@ -424,3 +424,27 @@ fn lower_bound_zero_alloc_matches_seek_across_group_boundaries() {
   let empty = BlockRef::from_bytes(&empty_raw).unwrap();
   assert_eq!(empty.lower_bound(b"a"), None);
 }
+
+#[test]
+fn jumbo_elias_fano_block_roundtrip() {
+  let mut builder = BlockBuilder::with_restart_interval(4);
+  let val = vec![b'v'; 120];
+  for idx in 0..800usize {
+    let key = format!("jumbo/k-{idx:06}");
+    builder.push(key.as_bytes(), &val).expect("push");
+  }
+  let raw = builder.finish();
+  assert!(raw.len() > u16::MAX as usize);
+  let view = BlockRef::from_bytes(&raw).expect("decode jumbo block");
+  assert_eq!(view.len(), 800);
+  for idx in [0usize, 1, 3, 4, 399, 400, 799] {
+    let key = format!("jumbo/k-{idx:06}");
+    assert_eq!(view.get(key.as_bytes()), Some(val.as_slice()));
+    assert_eq!(view.lower_bound(key.as_bytes()), Some(val.as_slice()));
+  }
+  assert_eq!(view.get(b"jumbo/k-999999"), None);
+  let mut cur = view.seek(b"jumbo/k-000400");
+  assert_eq!(cur.key(), Some(b"jumbo/k-000400".as_slice()));
+  assert!(cur.prev());
+  assert_eq!(cur.key(), Some(b"jumbo/k-000399".as_slice()));
+}

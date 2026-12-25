@@ -337,14 +337,11 @@ impl<'a> BlockRef<'a> {
   }
 
   #[inline]
-  fn group_end(&self, restart_idx: usize) -> usize {
+  fn group_end(&self, restart_idx: usize) -> Option<usize> {
     if restart_idx + 1 < self.restarts.len() {
-      self
-        .restarts
-        .get(restart_idx + 1)
-        .unwrap_or(self.data.len())
+      self.restarts.get(restart_idx + 1)
     } else {
-      self.data.len()
+      Some(self.data.len())
     }
   }
 
@@ -390,7 +387,7 @@ impl<'a> BlockRef<'a> {
     }
 
     let (group_idx, mut pos, mut prev_len, mut lcp) = best_restart?;
-    let group_end = self.group_end(group_idx);
+    let group_end = self.group_end(group_idx)?;
     let max_step = (self.restart_interval as usize).saturating_sub(1);
     let group_rem =
       (self.entry_n as usize).saturating_sub(group_idx * (self.restart_interval as usize) + 1);
@@ -480,7 +477,7 @@ impl<'a> BlockRef<'a> {
       return decode_entry(self.data, off).ok().map(|e| e.val);
     };
 
-    let group_end = self.group_end(group_idx);
+    let group_end = self.group_end(group_idx)?;
     let max_step = (self.restart_interval as usize).saturating_sub(1);
     let group_rem =
       (self.entry_n as usize).saturating_sub(group_idx * (self.restart_interval as usize) + 1);
@@ -710,13 +707,19 @@ impl<'a> Cursor<'a> {
       return false;
     };
     if is_restart {
-      let group_end = self.block.group_end(next_idx / interval);
+      let Some(group_end) = self.block.group_end(next_idx / interval) else {
+        self.invalidate();
+        return false;
+      };
       if entry.shared_len != 0 || entry.next_offset > group_end {
         self.invalidate();
         return false;
       }
     } else {
-      let group_end = self.block.group_end(self.entry_idx / interval);
+      let Some(group_end) = self.block.group_end(self.entry_idx / interval) else {
+        self.invalidate();
+        return false;
+      };
       if entry.next_offset > group_end || entry.shared_len > self.key_buf.len() {
         self.invalidate();
         return false;
