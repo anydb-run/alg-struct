@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use eliasfano::EliasFano;
 
 use crate::{
-  DEFAULT_RESTART_INTERVAL, FOOTER_LEN, MAGIC, VERSION,
+  DEFAULT_RESTART_INTERVAL, FLAG_U16_RESTARTS, FOOTER_LEN, MAGIC, VERSION,
   error::Error,
   simd::common_prefix_len,
   varint::{encode_u32, encoded_len_u32},
@@ -57,6 +57,22 @@ impl BlockBuilder {
   #[inline]
   pub fn is_empty(&self) -> bool {
     self.entry_n == 0
+  }
+
+  /// Returns an accurate estimate of the serialized block byte size.
+  #[inline]
+  pub fn estimated_size(&self) -> usize {
+    let restart_bytes = if self.data.len() <= u16::MAX as usize {
+      self.restart_li.len().saturating_mul(2)
+    } else {
+      // Rough fallback only for jumbo >64 KiB blocks.
+      self.restart_li.len().saturating_mul(4)
+    };
+    self
+      .data
+      .len()
+      .saturating_add(restart_bytes)
+      .saturating_add(FOOTER_LEN)
   }
 
   /// Appends a key-value pair; `key` must be strictly greater than the previous key.
@@ -115,22 +131,33 @@ impl BlockBuilder {
 
   /// Finalizes the block and appends its wire representation to `out`.
   pub fn finish_into(self, out: &mut Vec<u8>) {
-    let ef = match EliasFano::from_sorted(&self.restart_li) {
-      Ok(ef) => ef,
-      Err(_) => unreachable!(),
+    let (restart_len, flags) = if self.data.len() <= u16::MAX as usize {
+      let r_len = self.restart_li.len() * 2;
+      out.reserve(self.data.len() + r_len + FOOTER_LEN);
+      out.extend_from_slice(&self.data);
+      for &off in &self.restart_li {
+        out.extend_from_slice(&(off as u16).to_le_bytes());
+      }
+      (r_len, FLAG_U16_RESTARTS)
+    } else {
+      let ef = match EliasFano::from_sorted(&self.restart_li) {
+        Ok(ef) => ef,
+        Err(_) => unreachable!(),
+      };
+      let ef_len = ef.bytes();
+      out.reserve(self.data.len() + ef_len + FOOTER_LEN);
+      out.extend_from_slice(&self.data);
+      ef.encode_to(out);
+      (ef_len, 0)
     };
-    let ef_len = ef.bytes();
-    out.reserve(self.data.len() + ef_len + FOOTER_LEN);
-    out.extend_from_slice(&self.data);
-    ef.encode_to(out);
 
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
     out.extend_from_slice(&self.restart_interval.to_le_bytes());
     out.extend_from_slice(&self.entry_n.to_le_bytes());
     out.extend_from_slice(&(self.data.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(ef_len as u32).to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(restart_len as u32).to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
   }
 
   /// Finalizes the block into a new byte vector.

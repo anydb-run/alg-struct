@@ -393,3 +393,34 @@ fn owned_block_round_trip_and_invalid_layout() {
 
   assert!(Block::from_bytes(vec![0u8; 3].into_boxed_slice()).is_err());
 }
+
+#[test]
+fn lower_bound_zero_alloc_matches_seek_across_group_boundaries() {
+  use prefix_block::BlockRef;
+
+  let mut builder = BlockBuilder::with_restart_interval(4);
+  for i in 0..20usize {
+    let k = format!("tenant/0001/row_{:04}", i * 2 + 1).into_bytes();
+    let v = vec![i as u8];
+    builder.push(&k, &v).unwrap();
+  }
+  let raw = builder.finish();
+  let view = BlockRef::from_bytes(&raw).unwrap();
+
+  // Before first entry -> returns entry 0.
+  assert_eq!(view.lower_bound(b"tenant/0001/row_0000"), Some(&[0u8][..]));
+  // Exact match on restart boundary (idx=4 -> row_0009), middle (idx=3 -> row_0007), group end (idx=7 -> row_0015).
+  assert_eq!(view.lower_bound(b"tenant/0001/row_0009"), Some(&[4u8][..]));
+  assert_eq!(view.lower_bound(b"tenant/0001/row_0007"), Some(&[3u8][..]));
+  assert_eq!(view.lower_bound(b"tenant/0001/row_0015"), Some(&[7u8][..]));
+  // Gap between group end (row_0007) and next restart (row_0009) -> crosses group boundary.
+  assert_eq!(view.lower_bound(b"tenant/0001/row_0008"), Some(&[4u8][..]));
+  // Key shares prefix with last group entry row_0039 -> prefix match gap.
+  assert_eq!(view.lower_bound(b"tenant/0001/row_0038"), Some(&[19u8][..]));
+  // Past last entry -> None.
+  assert_eq!(view.lower_bound(b"tenant/0001/row_0040"), None);
+  // Empty block -> None.
+  let empty_raw = BlockBuilder::new().finish();
+  let empty = BlockRef::from_bytes(&empty_raw).unwrap();
+  assert_eq!(empty.lower_bound(b"a"), None);
+}

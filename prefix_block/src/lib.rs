@@ -25,3 +25,4 @@ pub const DEFAULT_RESTART_INTERVAL: u16 = 16;
 pub(crate) const MAGIC: [u8; 4] = *b"PBLK";
 pub(crate) const VERSION: u16 = 1;
 pub(crate) const FOOTER_LEN: usize = 24;
+pub(crate) const FLAG_U16_RESTARTS: u32 = 1 << 1;

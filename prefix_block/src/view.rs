@@ -3,10 +3,11 @@
 use alloc::{boxed::Box, vec::Vec};
 use core::{cmp::Ordering, fmt};
 
-use eliasfano::{EliasFano, EliasFanoRef};
+use eliasfano::EliasFanoRef;
 
 use crate::{
-  FOOTER_LEN, MAGIC, VERSION, error::Error, simd::common_prefix_len, varint::decode_u32,
+  FLAG_U16_RESTARTS, FOOTER_LEN, MAGIC, VERSION, error::Error, simd::common_prefix_len,
+  varint::decode_u32,
 };
 
 struct Entry<'a> {
@@ -59,12 +60,41 @@ fn read_u32_le(buf: &[u8], offset: usize) -> u32 {
   ])
 }
 
+#[derive(Clone, Copy)]
+enum RestartTable<'a> {
+  U16(&'a [u8]),
+  Ef(EliasFanoRef<'a>),
+}
+
+impl<'a> RestartTable<'a> {
+  #[inline]
+  fn len(self) -> usize {
+    match self {
+      Self::U16(bytes) => bytes.len() / 2,
+      Self::Ef(ef) => ef.len(),
+    }
+  }
+
+  #[inline]
+  fn get(self, idx: usize) -> Option<usize> {
+    match self {
+      Self::U16(bytes) => {
+        let off = idx.checked_mul(2)?;
+        let slice = bytes.get(off..off + 2)?;
+        Some(u16::from_le_bytes([slice[0], slice[1]]) as usize)
+      }
+      Self::Ef(ef) => ef.get(idx).map(|v| v as usize),
+    }
+  }
+}
+
 /// Owned immutable prefix-compressed block validated once at construction.
 #[derive(Clone)]
 pub struct Block {
   raw: Box<[u8]>,
   data_len: usize,
-  ef: EliasFano,
+  restart_end: usize,
+  restarts_u16: bool,
   restart_interval: u16,
   entry_n: u32,
 }
@@ -80,18 +110,19 @@ impl fmt::Debug for Block {
 }
 
 impl Block {
-  /// Strictly validates the footer and Elias-Fano restart index once, owning `raw`.
+  /// Strictly validates the footer and restart index once, owning `raw` with zero copy.
   pub fn from_bytes(raw: Box<[u8]>) -> Result<Self, Error> {
     let view = BlockRef::from_bytes(&raw)?;
     let data_len = view.data.len();
     let restart_interval = view.restart_interval;
     let entry_n = view.entry_n;
-    let ef_end = raw.len() - FOOTER_LEN;
-    let ef = EliasFano::from_bytes(&raw[data_len..ef_end]).map_err(|_| Error::InvalidLayout)?;
+    let restarts_u16 = matches!(view.restarts, RestartTable::U16(_));
+    let restart_end = raw.len() - FOOTER_LEN;
     Ok(Self {
       raw,
       data_len,
-      ef,
+      restart_end,
+      restarts_u16,
       restart_interval,
       entry_n,
     })
@@ -100,9 +131,18 @@ impl Block {
   /// Borrows a zero-revalidation [`BlockRef`] backed by this owned block.
   #[inline]
   pub fn as_ref(&self) -> BlockRef<'_> {
+    let r_buf = &self.raw[self.data_len..self.restart_end];
+    let restarts = if self.restarts_u16 {
+      RestartTable::U16(r_buf)
+    } else {
+      match EliasFanoRef::from_bytes(r_buf) {
+        Ok(ef) => RestartTable::Ef(ef),
+        Err(_) => RestartTable::U16(&[]),
+      }
+    };
     BlockRef {
       data: &self.raw[..self.data_len],
-      ef: self.ef.as_ref(),
+      restarts,
       restart_interval: self.restart_interval,
       entry_n: self.entry_n,
     }
@@ -138,6 +178,12 @@ impl Block {
     self.as_ref().get(key)
   }
 
+  /// Returns the value slice of the first entry whose key is `>= key` without heap allocation.
+  #[inline]
+  pub fn lower_bound(&self, key: &[u8]) -> Option<&[u8]> {
+    self.as_ref().lower_bound(key)
+  }
+
   /// Returns a cursor positioned at the first entry.
   #[inline]
   pub fn iter(&self) -> Cursor<'_> {
@@ -155,7 +201,7 @@ impl Block {
 #[derive(Clone, Copy)]
 pub struct BlockRef<'a> {
   data: &'a [u8],
-  ef: EliasFanoRef<'a>,
+  restarts: RestartTable<'a>,
   restart_interval: u16,
   entry_n: u32,
 }
@@ -171,7 +217,7 @@ impl fmt::Debug for BlockRef<'_> {
 }
 
 impl<'a> BlockRef<'a> {
-  /// Strictly validates the footer and Elias-Fano restart index, returning a zero-copy view.
+  /// Strictly validates the footer and restart index, returning a zero-copy view.
   pub fn from_bytes(buf: &'a [u8]) -> Result<Self, Error> {
     if buf.len() < FOOTER_LEN {
       return Err(Error::Truncated);
@@ -193,13 +239,13 @@ impl<'a> BlockRef<'a> {
     }
     let entry_n = read_u32_le(footer, 8);
     let data_len = read_u32_le(footer, 12) as usize;
-    let ef_len = read_u32_le(footer, 16) as usize;
+    let r_len = read_u32_le(footer, 16) as usize;
     let flags = read_u32_le(footer, 20);
-    if flags != 0 {
+    if flags != 0 && flags != FLAG_U16_RESTARTS {
       return Err(Error::InvalidFormat);
     }
 
-    let expected_body = data_len.checked_add(ef_len).ok_or(Error::InvalidLayout)?;
+    let expected_body = data_len.checked_add(r_len).ok_or(Error::InvalidLayout)?;
     if body.len() < expected_body {
       return Err(Error::Truncated);
     }
@@ -208,16 +254,24 @@ impl<'a> BlockRef<'a> {
     }
 
     let data = &body[..data_len];
-    let ef_buf = &body[data_len..];
-    let ef = EliasFanoRef::from_bytes(ef_buf).map_err(|_| Error::InvalidLayout)?;
+    let r_buf = &body[data_len..];
+    let restarts = if flags == FLAG_U16_RESTARTS {
+      if !r_len.is_multiple_of(2) {
+        return Err(Error::InvalidLayout);
+      }
+      RestartTable::U16(r_buf)
+    } else {
+      let ef = EliasFanoRef::from_bytes(r_buf).map_err(|_| Error::InvalidLayout)?;
+      RestartTable::Ef(ef)
+    };
 
     if entry_n == 0 {
-      if data_len != 0 || !ef.is_empty() {
+      if data_len != 0 || restarts.len() != 0 {
         return Err(Error::InvalidLayout);
       }
       return Ok(Self {
         data,
-        ef,
+        restarts,
         restart_interval,
         entry_n,
       });
@@ -227,13 +281,13 @@ impl<'a> BlockRef<'a> {
       return Err(Error::InvalidLayout);
     }
     let expected_restart = (entry_n as usize).div_ceil(restart_interval as usize);
-    if ef.len() != expected_restart {
+    if restarts.len() != expected_restart {
       return Err(Error::InvalidLayout);
     }
 
-    let data_len_u64 = data_len as u64;
-    let mut prev_off: Option<u64> = None;
-    for off in ef.iter() {
+    let mut prev_off: Option<usize> = None;
+    for idx in 0..restarts.len() {
+      let off = restarts.get(idx).ok_or(Error::InvalidLayout)?;
       match prev_off {
         None => {
           if off != 0 {
@@ -246,11 +300,11 @@ impl<'a> BlockRef<'a> {
           }
         }
       }
-      if off >= data_len_u64 {
+      if off >= data_len {
         return Err(Error::InvalidLayout);
       }
       // Every restart entry must begin with canonical shared_len == 0.
-      if data[off as usize] != 0 {
+      if data[off] != 0 {
         return Err(Error::InvalidLayout);
       }
       prev_off = Some(off);
@@ -258,7 +312,7 @@ impl<'a> BlockRef<'a> {
 
     Ok(Self {
       data,
-      ef,
+      restarts,
       restart_interval,
       entry_n,
     })
@@ -284,11 +338,11 @@ impl<'a> BlockRef<'a> {
 
   #[inline]
   fn group_end(&self, restart_idx: usize) -> usize {
-    if restart_idx + 1 < self.ef.len() {
+    if restart_idx + 1 < self.restarts.len() {
       self
-        .ef
+        .restarts
         .get(restart_idx + 1)
-        .map_or(self.data.len(), |v| v as usize)
+        .unwrap_or(self.data.len())
     } else {
       self.data.len()
     }
@@ -300,7 +354,7 @@ impl<'a> BlockRef<'a> {
       return None;
     }
 
-    let restart_n = self.ef.len();
+    let restart_n = self.restarts.len();
     let mut lo = 0usize;
     let mut hi = restart_n;
     let mut best_restart: Option<(usize, usize, usize, usize)> = None;
@@ -308,7 +362,7 @@ impl<'a> BlockRef<'a> {
     // Binary search restart entries to find the last restart key strictly less than `key`.
     while lo < hi {
       let mid = lo + (hi - lo) / 2;
-      let off = self.ef.get(mid)? as usize;
+      let off = self.restarts.get(mid)?;
       let entry = decode_entry(self.data, off).ok()?;
       if entry.shared_len != 0 {
         return None;
@@ -381,6 +435,94 @@ impl<'a> BlockRef<'a> {
     None
   }
 
+  /// Returns the value slice of the first entry whose key is `>= key` without heap allocation.
+  pub fn lower_bound(&self, key: &[u8]) -> Option<&'a [u8]> {
+    if self.entry_n == 0 {
+      return None;
+    }
+
+    let restart_n = self.restarts.len();
+    let mut lo = 0usize;
+    let mut hi = restart_n;
+    let mut best_restart: Option<(usize, usize, usize, usize)> = None;
+
+    while lo < hi {
+      let mid = lo + (hi - lo) / 2;
+      let off = self.restarts.get(mid)?;
+      let entry = decode_entry(self.data, off).ok()?;
+      if entry.shared_len != 0 {
+        return None;
+      }
+      let lcp = common_prefix_len(entry.suffix, key);
+      let ord = if lcp == entry.suffix.len() && lcp == key.len() {
+        Ordering::Equal
+      } else if lcp == entry.suffix.len() {
+        Ordering::Less
+      } else if lcp == key.len() {
+        Ordering::Greater
+      } else {
+        entry.suffix[lcp].cmp(&key[lcp])
+      };
+      match ord {
+        Ordering::Equal => return Some(entry.val),
+        Ordering::Less => {
+          best_restart = Some((mid, entry.next_offset, entry.suffix.len(), lcp));
+          lo = mid + 1;
+        }
+        Ordering::Greater => {
+          hi = mid;
+        }
+      }
+    }
+
+    let Some((group_idx, mut pos, mut prev_len, mut lcp)) = best_restart else {
+      let off = self.restarts.get(0)?;
+      return decode_entry(self.data, off).ok().map(|e| e.val);
+    };
+
+    let group_end = self.group_end(group_idx);
+    let max_step = (self.restart_interval as usize).saturating_sub(1);
+    let group_rem =
+      (self.entry_n as usize).saturating_sub(group_idx * (self.restart_interval as usize) + 1);
+    let step_limit = max_step.min(group_rem);
+
+    for _ in 0..step_limit {
+      if pos >= group_end {
+        break;
+      }
+      let entry = decode_entry(self.data, pos).ok()?;
+      if entry.next_offset > group_end || entry.shared_len > prev_len {
+        return None;
+      }
+      pos = entry.next_offset;
+      prev_len = entry.shared_len.checked_add(entry.suffix.len())?;
+
+      match entry.shared_len.cmp(&lcp) {
+        Ordering::Greater => {}
+        Ordering::Equal => {
+          let delta = common_prefix_len(entry.suffix, &key[lcp..]);
+          let new_lcp = lcp + delta;
+          if delta == entry.suffix.len() && new_lcp == key.len() {
+            return Some(entry.val);
+          } else if delta == entry.suffix.len() {
+            lcp = new_lcp;
+          } else if new_lcp == key.len() || entry.suffix[delta] > key[new_lcp] {
+            return Some(entry.val);
+          } else {
+            lcp = new_lcp;
+          }
+        }
+        Ordering::Less => return Some(entry.val),
+      }
+    }
+
+    if group_idx + 1 < restart_n {
+      let off = self.restarts.get(group_idx + 1)?;
+      return decode_entry(self.data, off).ok().map(|e| e.val);
+    }
+    None
+  }
+
   /// Returns a cursor positioned at the first entry, or invalid if the block is empty.
   pub fn iter(&self) -> Cursor<'a> {
     let mut cursor = Cursor::new_invalid(*self);
@@ -396,10 +538,10 @@ impl<'a> BlockRef<'a> {
     }
 
     let mut lo = 0usize;
-    let mut hi = self.ef.len();
+    let mut hi = self.restarts.len();
     while lo < hi {
       let mid = lo + (hi - lo) / 2;
-      let Some(off) = self.ef.get(mid).map(|v| v as usize) else {
+      let Some(off) = self.restarts.get(mid) else {
         return cursor;
       };
       let Ok(entry) = decode_entry(self.data, off) else {
@@ -482,7 +624,7 @@ impl<'a> Cursor<'a> {
   }
 
   fn load_restart(&mut self, restart_idx: usize) -> bool {
-    let Some(off) = self.block.ef.get(restart_idx).map(|v| v as usize) else {
+    let Some(off) = self.block.restarts.get(restart_idx) else {
       self.invalidate();
       return false;
     };
@@ -558,7 +700,7 @@ impl<'a> Cursor<'a> {
     let is_restart = next_idx.is_multiple_of(interval);
     if is_restart {
       let restart_idx = next_idx / interval;
-      if self.block.ef.get(restart_idx).map(|v| v as usize) != Some(cur_off) {
+      if self.block.restarts.get(restart_idx) != Some(cur_off) {
         self.invalidate();
         return false;
       }
