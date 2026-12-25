@@ -5,14 +5,12 @@ use core::mem::size_of;
 
 use crate::{
   error::Error,
+  layout::{GROUP_WIDTH, estimate_bytes, max_load, rehash_groups, table_groups},
   simd::{EMPTY_CTRL, h2, match_byte, match_empty},
 };
 
 /// Sentinel terminating an intrusive row chain.
 pub const CHAIN_END: u32 = u32::MAX;
-
-/// Number of slots per SIMD control group.
-const GROUP_WIDTH: usize = 16;
 
 /// Payload stored per occupied slot (`hash` enables exact 64-bit collision rejection).
 #[derive(Clone, Copy)]
@@ -39,6 +37,7 @@ pub struct FlatMultiMap {
   group_mask: usize,
   occupied_cnt: usize,
   growth_left: usize,
+  epoch: u64,
 }
 
 impl Default for FlatMultiMap {
@@ -50,8 +49,7 @@ impl Default for FlatMultiMap {
 impl FlatMultiMap {
   /// Allocates a table sized for approximately `row_hint` distinct build rows.
   pub fn new(row_hint: usize) -> Self {
-    let min_slots = row_hint.saturating_mul(8) / 7 + 1;
-    let groups = min_slots.div_ceil(GROUP_WIDTH).next_power_of_two().max(1);
+    let groups = table_groups(row_hint);
     let cap = groups * GROUP_WIDTH;
     Self {
       ctrl_li: vec![[EMPTY_CTRL; GROUP_WIDTH]; groups],
@@ -59,7 +57,8 @@ impl FlatMultiMap {
       next_li: Vec::with_capacity(row_hint),
       group_mask: groups - 1,
       occupied_cnt: 0,
-      growth_left: (cap * 7) / 8,
+      growth_left: max_load(cap),
+      epoch: 1,
     }
   }
 
@@ -69,7 +68,8 @@ impl FlatMultiMap {
     self.slot_li.fill(EMPTY_SLOT);
     self.next_li.clear();
     self.occupied_cnt = 0;
-    self.growth_left = (self.slot_li.len() * 7) / 8;
+    self.growth_left = max_load(self.slot_li.len());
+    self.epoch = self.epoch.wrapping_add(1).max(1);
   }
 
   /// Releases all heap allocations immediately. Subsequent pushes re-allocate transparently.
@@ -80,6 +80,7 @@ impl FlatMultiMap {
     self.group_mask = 0;
     self.occupied_cnt = 0;
     self.growth_left = 0;
+    self.epoch = self.epoch.wrapping_add(1).max(1);
   }
 
   /// Returns current heap capacity in bytes occupied by control groups, slots, and row links.
@@ -93,12 +94,7 @@ impl FlatMultiMap {
   /// Estimates heap capacity in bytes required by [`Self::new`].
   #[inline]
   pub fn estimate_heap_bytes(row_hint: usize) -> usize {
-    let min_slots = row_hint.saturating_mul(8) / 7 + 1;
-    let groups = min_slots.div_ceil(GROUP_WIDTH).next_power_of_two().max(1);
-    let cap = groups * GROUP_WIDTH;
-    groups * size_of::<[u8; GROUP_WIDTH]>()
-      + cap * size_of::<MultiSlot>()
-      + row_hint * size_of::<u32>()
+    estimate_bytes::<MultiSlot>(row_hint, row_hint.saturating_mul(size_of::<u32>()))
   }
 
   /// Total number of build rows appended (including `None` null-key rows).
@@ -122,7 +118,9 @@ impl FlatMultiMap {
   /// Appends a batch of build row hashes, linking duplicates via head insertion.
   pub fn push_many(&mut self, hash_li: &[Option<u64>]) -> Result<(), Error> {
     if self.slot_li.is_empty() && !hash_li.is_empty() {
+      let epoch = self.epoch;
       *self = Self::new(hash_li.len());
+      self.epoch = epoch;
     }
     self.next_li.reserve(hash_li.len());
     for opt_hash in hash_li {
@@ -228,17 +226,10 @@ impl FlatMultiMap {
   /// Returns a detached cross-batch cursor positioned at the first matching row for `hash`.
   #[inline]
   pub fn chain_cursor(&self, hash: u64) -> ChainCursor {
-    ChainCursor::from_head(self.lookup(hash))
-  }
-
-  /// Advances a single row link without holding an immutable borrow across batches.
-  #[inline]
-  pub fn next_row(&self, row_id: u32) -> Option<u32> {
-    self
-      .next_li
-      .get(row_id as usize)
-      .copied()
-      .filter(|&next| next != CHAIN_END)
+    ChainCursor {
+      cur: self.lookup(hash).unwrap_or(CHAIN_END),
+      epoch: self.epoch,
+    }
   }
 
   /// Resolves the head row index for the common prefix of `hash_li` and `out`.
@@ -250,38 +241,14 @@ impl FlatMultiMap {
   }
 
   fn grow(&mut self) {
-    let new_groups = ((self.group_mask + 1) * 2).max(1);
-    let new_cap = new_groups * GROUP_WIDTH;
-    let new_mask = new_groups - 1;
-    let mut new_ctrl = vec![[EMPTY_CTRL; GROUP_WIDTH]; new_groups];
-    let mut new_slots = vec![EMPTY_SLOT; new_cap];
-
-    for (g_idx, ctrl_group) in self.ctrl_li.iter().enumerate() {
-      let src_base = g_idx * GROUP_WIDTH;
-      for (lane_idx, &ctrl) in ctrl_group.iter().enumerate() {
-        if ctrl == EMPTY_CTRL {
-          continue;
-        }
-        let slot = self.slot_li[src_base + lane_idx];
-        let mut g = (slot.hash as usize) & new_mask;
-        loop {
-          let base = g * GROUP_WIDTH;
-          let empty_mask = match_empty(&new_ctrl[g]);
-          if empty_mask != 0 {
-            let lane = empty_mask.trailing_zeros() as usize;
-            new_ctrl[g][lane] = ctrl;
-            new_slots[base + lane] = slot;
-            break;
-          }
-          g = (g + 1) & new_mask;
-        }
-      }
-    }
-
-    self.ctrl_li = new_ctrl;
-    self.slot_li = new_slots;
-    self.group_mask = new_mask;
-    self.growth_left = (new_cap * 7) / 8 - self.occupied_cnt;
+    let new_cap = rehash_groups(
+      &mut self.ctrl_li,
+      &mut self.slot_li,
+      &mut self.group_mask,
+      EMPTY_SLOT,
+      |slot| slot.hash,
+    );
+    self.growth_left = max_load(new_cap).saturating_sub(self.occupied_cnt);
   }
 }
 
@@ -305,25 +272,20 @@ impl Iterator for ChainIter<'_> {
   }
 }
 
-/// Lifetime-free cursor for resuming intrusive row-chain scans across output batches.
+/// Lifetime-free, epoch-isolated cursor for resuming intrusive row-chain scans across output batches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainCursor {
   cur: u32,
+  epoch: u64,
 }
 
 impl ChainCursor {
   /// Returns an exhausted cursor.
   #[inline]
   pub const fn empty() -> Self {
-    Self { cur: CHAIN_END }
-  }
-
-  /// Constructs a cursor from an optional head row index returned by [`FlatMultiMap::lookup`].
-  #[inline]
-  pub const fn from_head(head: Option<u32>) -> Self {
-    match head {
-      Some(cur) => Self { cur },
-      None => Self { cur: CHAIN_END },
+    Self {
+      cur: CHAIN_END,
+      epoch: 0,
     }
   }
 
@@ -344,17 +306,19 @@ impl ChainCursor {
   }
 
   /// Yields the current row index from `map` and advances to its successor.
+  ///
+  /// Returns `None` once exhausted or if `map` was cleared or released after cursor creation.
   #[inline]
   pub fn next_in(&mut self, map: &FlatMultiMap) -> Option<u32> {
     if self.cur == CHAIN_END {
       return None;
     }
-    let row = self.cur;
-    if row as usize >= map.len() {
+    if self.epoch != map.epoch {
       self.cur = CHAIN_END;
       return None;
     }
-    self.cur = map.next_row(row).unwrap_or(CHAIN_END);
+    let row = self.cur;
+    self.cur = map.next_li.get(row as usize).copied().unwrap_or(CHAIN_END);
     Some(row)
   }
 }

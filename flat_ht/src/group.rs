@@ -5,10 +5,10 @@ use core::mem::size_of;
 
 use crate::{
   error::Error,
+  layout::{GROUP_WIDTH, estimate_bytes, max_load, rehash_groups, table_groups},
   simd::{EMPTY_CTRL, h2, match_byte, match_empty},
 };
 
-const GROUP_WIDTH: usize = 16;
 const EMPTY_ID: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
@@ -44,15 +44,14 @@ impl Default for FlatGroupTable {
 impl FlatGroupTable {
   /// Allocates a group table sized for approximately `group_hint` distinct groups.
   pub fn new(group_hint: usize) -> Self {
-    let min_slots = group_hint.saturating_mul(8) / 7 + 1;
-    let groups = min_slots.div_ceil(GROUP_WIDTH).next_power_of_two().max(1);
+    let groups = table_groups(group_hint);
     let cap = groups * GROUP_WIDTH;
     Self {
       ctrl_li: vec![[EMPTY_CTRL; GROUP_WIDTH]; groups],
       slot_li: vec![EMPTY_SLOT; cap],
       group_mask: groups - 1,
       len: 0,
-      growth_left: (cap * 7) / 8,
+      growth_left: max_load(cap),
     }
   }
 
@@ -61,7 +60,7 @@ impl FlatGroupTable {
     self.ctrl_li.fill([EMPTY_CTRL; GROUP_WIDTH]);
     self.slot_li.fill(EMPTY_SLOT);
     self.len = 0;
-    self.growth_left = (self.slot_li.len() * 7) / 8;
+    self.growth_left = max_load(self.slot_li.len());
   }
 
   /// Releases all heap allocations immediately. Subsequent inserts re-allocate transparently.
@@ -83,10 +82,7 @@ impl FlatGroupTable {
   /// Estimates heap capacity in bytes required by [`Self::new`].
   #[inline]
   pub fn estimate_heap_bytes(group_hint: usize) -> usize {
-    let min_slots = group_hint.saturating_mul(8) / 7 + 1;
-    let groups = min_slots.div_ceil(GROUP_WIDTH).next_power_of_two().max(1);
-    let cap = groups * GROUP_WIDTH;
-    groups * size_of::<[u8; GROUP_WIDTH]>() + cap * size_of::<GroupSlot>()
+    estimate_bytes::<GroupSlot>(group_hint, 0)
   }
 
   /// Number of distinct groups registered.
@@ -181,37 +177,13 @@ impl FlatGroupTable {
   }
 
   fn grow(&mut self) {
-    let new_groups = ((self.group_mask + 1) * 2).max(1);
-    let new_cap = new_groups * GROUP_WIDTH;
-    let new_mask = new_groups - 1;
-    let mut new_ctrl = vec![[EMPTY_CTRL; GROUP_WIDTH]; new_groups];
-    let mut new_slots = vec![EMPTY_SLOT; new_cap];
-
-    for (g_idx, ctrl_group) in self.ctrl_li.iter().enumerate() {
-      let src_base = g_idx * GROUP_WIDTH;
-      for (lane_idx, &ctrl) in ctrl_group.iter().enumerate() {
-        if ctrl == EMPTY_CTRL {
-          continue;
-        }
-        let slot = self.slot_li[src_base + lane_idx];
-        let mut g = (slot.hash as usize) & new_mask;
-        loop {
-          let base = g * GROUP_WIDTH;
-          let empty_mask = match_empty(&new_ctrl[g]);
-          if empty_mask != 0 {
-            let lane = empty_mask.trailing_zeros() as usize;
-            new_ctrl[g][lane] = ctrl;
-            new_slots[base + lane] = slot;
-            break;
-          }
-          g = (g + 1) & new_mask;
-        }
-      }
-    }
-
-    self.ctrl_li = new_ctrl;
-    self.slot_li = new_slots;
-    self.group_mask = new_mask;
-    self.growth_left = (new_cap * 7) / 8 - self.len;
+    let new_cap = rehash_groups(
+      &mut self.ctrl_li,
+      &mut self.slot_li,
+      &mut self.group_mask,
+      EMPTY_SLOT,
+      |slot| slot.hash,
+    );
+    self.growth_left = max_load(new_cap).saturating_sub(self.len);
   }
 }

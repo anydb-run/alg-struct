@@ -115,13 +115,12 @@ fn multimap_cross_batch_cursor_matches_full_chain_across_yields() {
   assert_eq!(ChainCursor::empty().next_in(&map), None);
 
   // Mid-chain resumption via chain_from matches tail exactly.
-  let tail_head = map.next_row(7).unwrap();
-  let tail: Vec<u32> = map.chain_from(tail_head).collect();
+  let tail: Vec<u32> = map.chain_from(resumed[1]).collect();
   assert_eq!(tail, vec![5, 4, 2, 0]);
 }
 
 #[test]
-fn release_frees_heap_and_allows_clean_reuse() {
+fn release_and_clear_isolate_stale_cursors_even_after_larger_reuse() {
   let est_map = FlatMultiMap::estimate_heap_bytes(500);
   let mut map = FlatMultiMap::new(500);
   assert!(map.heap_bytes() >= est_map);
@@ -129,15 +128,34 @@ fn release_frees_heap_and_allows_clean_reuse() {
   map
     .push_many(&[Some(splitmix(1)), Some(splitmix(2))])
     .unwrap();
-  let mut stale_cursor = map.chain_cursor(splitmix(1));
+  let mut stale_empty = map.chain_cursor(splitmix(1));
+  let mut stale_reused = map.chain_cursor(splitmix(2));
   map.release();
   assert_eq!(map.heap_bytes(), 0);
   assert_eq!(map.lookup(splitmix(1)), None);
-  assert_eq!(stale_cursor.next_in(&map), None);
+  assert_eq!(stale_empty.next_in(&map), None);
 
-  map.push_many(&[Some(splitmix(3)), Some(splitmix(3))]).unwrap();
+  // Re-populate more rows than stale_reused's previous row index (`1`): epoch guard must still reject.
+  map
+    .push_many(&[
+      Some(splitmix(3)),
+      Some(splitmix(3)),
+      Some(splitmix(4)),
+      Some(splitmix(5)),
+    ])
+    .unwrap();
   assert!(map.heap_bytes() > 0);
+  assert_eq!(stale_reused.next_in(&map), None);
+  assert!(stale_reused.is_done());
   assert_eq!(map.probe(splitmix(3)).collect::<Vec<_>>(), vec![1, 0]);
+
+  let mut stale_after_clear = map.chain_cursor(splitmix(3));
+  map.clear();
+  map
+    .push_many(&[Some(splitmix(6)), Some(splitmix(7)), Some(splitmix(6))])
+    .unwrap();
+  assert_eq!(stale_after_clear.next_in(&map), None);
+  assert_eq!(map.probe(splitmix(6)).collect::<Vec<_>>(), vec![2, 0]);
 
   let est_group = FlatGroupTable::estimate_heap_bytes(500);
   let mut tab = FlatGroupTable::new(500);
@@ -151,4 +169,24 @@ fn release_frees_heap_and_allows_clean_reuse() {
   let (g_new, ins_new) = tab.find_or_insert(splitmix(11), |_| false).unwrap();
   assert_eq!((g_new, ins_new), (0, true));
   assert!(tab.heap_bytes() > 0);
+}
+
+#[test]
+fn extreme_hint_estimation_never_overflows() {
+  for hint in [
+    0usize,
+    1,
+    14,
+    usize::MAX / 16,
+    usize::MAX / 8,
+    usize::MAX / 7,
+    usize::MAX - 1,
+    usize::MAX,
+  ] {
+    let map_est = FlatMultiMap::estimate_heap_bytes(hint);
+    let grp_est = FlatGroupTable::estimate_heap_bytes(hint);
+    assert!(map_est > 0);
+    assert!(grp_est > 0);
+    assert!(map_est >= grp_est);
+  }
 }

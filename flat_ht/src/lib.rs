@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod error;
 mod group;
+mod layout;
 mod multi;
 mod simd;
 
