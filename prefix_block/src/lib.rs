@@ -10,12 +10,14 @@ extern crate alloc;
 
 mod builder;
 mod error;
+mod scan;
 mod simd;
 mod varint;
 mod view;
 
 pub use builder::BlockBuilder;
 pub use error::Error;
+pub use scan::{ScanEntry, ScanState};
 pub use simd::{common_prefix_len, common_prefix_len_scalar};
 pub use view::{Block, BlockRef, Cursor};
 

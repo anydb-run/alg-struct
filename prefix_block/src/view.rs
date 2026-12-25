@@ -10,15 +10,15 @@ use crate::{
   varint::decode_u32,
 };
 
-struct Entry<'a> {
-  shared_len: usize,
-  suffix: &'a [u8],
-  val: &'a [u8],
-  next_offset: usize,
+pub(crate) struct Entry<'a> {
+  pub(crate) shared_len: usize,
+  pub(crate) suffix: &'a [u8],
+  pub(crate) val: &'a [u8],
+  pub(crate) next_offset: usize,
 }
 
 #[inline]
-fn decode_entry(data: &[u8], offset: usize) -> Result<Entry<'_>, Error> {
+pub(crate) fn decode_entry(data: &[u8], offset: usize) -> Result<Entry<'_>, Error> {
   let rem = data.get(offset..).ok_or(Error::CorruptEntry)?;
   let (shared_len, c1) = decode_u32(rem)?;
   let rem = &rem[c1..];
@@ -152,6 +152,11 @@ impl Block {
     &self.raw
   }
 
+  #[inline]
+  pub(crate) fn data_slice(&self) -> &[u8] {
+    &self.raw[..self.data_len]
+  }
+
   /// Returns the number of entries in the block.
   #[inline]
   pub const fn len(&self) -> usize {
@@ -198,7 +203,7 @@ impl Block {
 /// Zero-copy borrowed view directly over serialized prefix-block bytes.
 #[derive(Clone, Copy)]
 pub struct BlockRef<'a> {
-  data: &'a [u8],
+  pub(crate) data: &'a [u8],
   restarts: RestartTable<'a>,
   restart_interval: u16,
   entry_n: u32,
