@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use crate::{
   error::Error,
-  view::{Block, BlockRef, decode_entry},
+  view::{Block, BlockRef, EntryBounds},
 };
 
 /// Borrowed `(key, val)` pair yielded by sequential [`Block::next_from`] / [`BlockRef::next_from`].
@@ -23,17 +23,40 @@ pub struct ScanState {
   entry_cnt: usize,
   next_off: usize,
   data_len: usize,
+  restart_interval: u16,
+  group_idx: usize,
+  group_rem: usize,
+  group_end: usize,
   key_buf: Vec<u8>,
 }
 
 #[inline]
 fn init_scan(block: BlockRef<'_>, state: &mut ScanState) {
-  state.initialized = true;
   state.entry_idx = 0;
-  state.entry_cnt = block.len();
   state.next_off = 0;
-  state.data_len = block.data.len();
+  state.group_idx = 0;
+  state.group_rem = 0;
   state.key_buf.clear();
+  if block.is_empty() {
+    state.initialized = true;
+    state.entry_cnt = 0;
+    state.data_len = 0;
+    state.restart_interval = block.restart_interval();
+    state.group_end = 0;
+    return;
+  }
+  let Some(group_end) = (block.restarts.get(0) == Some(0))
+    .then(|| block.group_end(0))
+    .flatten()
+  else {
+    invalidate_scan(state);
+    return;
+  };
+  state.initialized = true;
+  state.entry_cnt = block.len();
+  state.data_len = block.data.len();
+  state.restart_interval = block.restart_interval();
+  state.group_end = group_end;
 }
 
 #[inline]
@@ -43,7 +66,17 @@ fn invalidate_scan(state: &mut ScanState) {
   state.entry_cnt = 0;
   state.next_off = 0;
   state.data_len = 0;
+  state.restart_interval = 0;
+  state.group_idx = 0;
+  state.group_rem = 0;
+  state.group_end = 0;
   state.key_buf.clear();
+}
+
+#[inline]
+fn fail_scan<'s>(state: &mut ScanState, err: Error) -> Result<Option<ScanEntry<'s>>, Error> {
+  invalidate_scan(state);
+  Err(err)
 }
 
 #[inline]
@@ -57,53 +90,52 @@ where
   if !state.initialized {
     return Err(Error::InvalidLayout);
   }
-  if state.entry_cnt != block.len() || state.data_len != block.data.len() {
-    invalidate_scan(state);
-    return Err(Error::InvalidLayout);
+  if state.entry_cnt != block.len()
+    || state.data_len != block.data.len()
+    || state.restart_interval != block.restart_interval()
+  {
+    return fail_scan(state, Error::InvalidLayout);
   }
   if state.entry_idx >= state.entry_cnt {
     return Ok(None);
   }
 
-  let interval = block.restart_interval() as usize;
-  let group_idx = state.entry_idx / interval;
-  let cur_off = state.next_off;
-  let is_restart = state.entry_idx.is_multiple_of(interval);
-
-  let Some(group_end) = block.group_end(group_idx) else {
-    invalidate_scan(state);
-    return Err(Error::InvalidLayout);
+  let interval = state.restart_interval as usize;
+  let is_restart = state.group_rem == 0;
+  let (group_idx, group_end, group_rem) = if state.entry_idx == 0 {
+    (0, state.group_end, interval.min(state.entry_cnt) - 1)
+  } else if is_restart {
+    if state.next_off != state.group_end {
+      return fail_scan(state, Error::CorruptEntry);
+    }
+    let next_group_idx = state.group_idx + 1;
+    let Some(next_end) = block.group_end(next_group_idx) else {
+      return fail_scan(state, Error::InvalidLayout);
+    };
+    let rem_in_group = (state.entry_cnt - state.entry_idx).min(interval) - 1;
+    (next_group_idx, next_end, rem_in_group)
+  } else {
+    (state.group_idx, state.group_end, state.group_rem - 1)
   };
-  if is_restart && block.restarts.get(group_idx) != Some(cur_off) {
-    invalidate_scan(state);
-    return Err(Error::CorruptEntry);
-  }
 
-  let entry = match decode_entry(block.data, cur_off) {
+  let bounds = EntryBounds {
+    offset: state.next_off,
+    group_end,
+    max_shared: (!is_restart).then_some(state.key_buf.len()),
+    must_exhaust_group: group_rem == 0,
+  };
+  let entry = match block.decode_group_entry(bounds) {
     Ok(entry) => entry,
-    Err(err) => {
-      invalidate_scan(state);
-      return Err(err);
-    }
+    Err(err) => return fail_scan(state, err),
   };
-  if is_restart {
-    if entry.shared_len != 0 || entry.next_offset > group_end {
-      invalidate_scan(state);
-      return Err(Error::CorruptEntry);
-    }
-  } else if entry.next_offset > group_end || entry.shared_len > state.key_buf.len() {
-    invalidate_scan(state);
-    return Err(Error::CorruptEntry);
-  }
-  if state.entry_idx + 1 == state.entry_cnt && entry.next_offset != block.data.len() {
-    invalidate_scan(state);
-    return Err(Error::CorruptEntry);
-  }
 
   state.key_buf.truncate(entry.shared_len);
   state.key_buf.extend_from_slice(entry.suffix);
   state.next_off = entry.next_offset;
   state.entry_idx += 1;
+  state.group_idx = group_idx;
+  state.group_rem = group_rem;
+  state.group_end = group_end;
   Ok(Some((state.key_buf.as_slice(), entry.val)))
 }
 

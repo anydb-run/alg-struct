@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::view::{BlockRef, Entry, RestartSearch, decode_entry};
+use crate::view::{BlockRef, Entry, EntryBounds, RestartSearch};
 
 /// Bidirectional cursor over a [`BlockRef`].
 #[derive(Clone)]
@@ -12,6 +12,9 @@ pub struct Cursor<'a> {
   entry_idx: usize,
   offset: usize,
   next_offset: usize,
+  group_idx: usize,
+  group_rem: usize,
+  group_end: usize,
   key_buf: Vec<u8>,
   val: &'a [u8],
 }
@@ -33,6 +36,9 @@ impl<'a> Cursor<'a> {
       entry_idx: block.len(),
       offset: 0,
       next_offset: 0,
+      group_idx: 0,
+      group_rem: 0,
+      group_end: 0,
       key_buf: Vec::new(),
       val: &[],
     }
@@ -43,34 +49,41 @@ impl<'a> Cursor<'a> {
     self.entry_idx = self.block.len();
     self.offset = 0;
     self.next_offset = 0;
+    self.group_idx = 0;
+    self.group_rem = 0;
+    self.group_end = 0;
     self.key_buf.clear();
     self.val = &[];
   }
 
   #[inline]
-  pub(crate) fn set_from_restart(&mut self, restart_idx: usize, off: usize, entry: Entry<'a>) {
-    self.entry_idx = restart_idx * (self.block.restart_interval() as usize);
+  pub(crate) fn set_from_restart(
+    &mut self,
+    restart_idx: usize,
+    off: usize,
+    group_end: usize,
+    entry: Entry<'a>,
+  ) {
+    let interval = self.block.restart_interval() as usize;
+    let entry_idx = restart_idx * interval;
+    let rem_in_group = self.block.len().saturating_sub(entry_idx + 1);
+    self.entry_idx = entry_idx;
     self.offset = off;
     self.next_offset = entry.next_offset;
+    self.group_idx = restart_idx;
+    self.group_rem = interval.saturating_sub(1).min(rem_in_group);
+    self.group_end = group_end;
     self.key_buf.clear();
     self.key_buf.extend_from_slice(entry.suffix);
     self.val = entry.val;
   }
 
   pub(crate) fn load_restart(&mut self, restart_idx: usize) -> bool {
-    let Some(off) = self.block.restarts.get(restart_idx) else {
+    let Ok((off, group_end, entry)) = self.block.decode_restart_entry(restart_idx) else {
       self.invalidate();
       return false;
     };
-    let Ok(entry) = decode_entry(self.block.data, off) else {
-      self.invalidate();
-      return false;
-    };
-    if entry.shared_len != 0 {
-      self.invalidate();
-      return false;
-    }
-    self.set_from_restart(restart_idx, off, entry);
+    self.set_from_restart(restart_idx, off, group_end, entry);
     true
   }
 
@@ -125,48 +138,50 @@ impl<'a> Cursor<'a> {
       return false;
     }
     let next_idx = self.entry_idx + 1;
-    if next_idx >= self.block.len() {
+    let entry_n = self.block.len();
+    if next_idx >= entry_n {
       self.invalidate();
       return false;
     }
-    let interval = self.block.restart_interval() as usize;
+
     let cur_off = self.next_offset;
-    let is_restart = next_idx.is_multiple_of(interval);
-    if is_restart {
-      let restart_idx = next_idx / interval;
-      if self.block.restarts.get(restart_idx) != Some(cur_off) {
+    let is_restart = self.group_rem == 0;
+    let (group_idx, group_end, group_rem) = if is_restart {
+      let next_group_idx = self.group_idx + 1;
+      if cur_off != self.group_end {
         self.invalidate();
         return false;
       }
-    }
-    let Ok(entry) = decode_entry(self.block.data, cur_off) else {
+      let Some(next_end) = self.block.group_end(next_group_idx) else {
+        self.invalidate();
+        return false;
+      };
+      let interval = self.block.restart_interval() as usize;
+      let rem_in_group = (entry_n - next_idx).min(interval) - 1;
+      (next_group_idx, next_end, rem_in_group)
+    } else {
+      (self.group_idx, self.group_end, self.group_rem - 1)
+    };
+
+    let bounds = EntryBounds {
+      offset: cur_off,
+      group_end,
+      max_shared: (!is_restart).then_some(self.key_buf.len()),
+      must_exhaust_group: group_rem == 0,
+    };
+    let Ok(entry) = self.block.decode_group_entry(bounds) else {
       self.invalidate();
       return false;
     };
-    if is_restart {
-      let Some(group_end) = self.block.group_end(next_idx / interval) else {
-        self.invalidate();
-        return false;
-      };
-      if entry.shared_len != 0 || entry.next_offset > group_end {
-        self.invalidate();
-        return false;
-      }
-    } else {
-      let Some(group_end) = self.block.group_end(self.entry_idx / interval) else {
-        self.invalidate();
-        return false;
-      };
-      if entry.next_offset > group_end || entry.shared_len > self.key_buf.len() {
-        self.invalidate();
-        return false;
-      }
-    }
+
     self.key_buf.truncate(entry.shared_len);
     self.key_buf.extend_from_slice(entry.suffix);
     self.entry_idx = next_idx;
     self.offset = cur_off;
     self.next_offset = entry.next_offset;
+    self.group_idx = group_idx;
+    self.group_rem = group_rem;
+    self.group_end = group_end;
     self.val = entry.val;
     true
   }
@@ -219,9 +234,10 @@ impl<'a> BlockRef<'a> {
       RestartSearch::Exact {
         restart_idx,
         off,
+        group_end,
         entry,
       } => {
-        cursor.set_from_restart(restart_idx, off, entry);
+        cursor.set_from_restart(restart_idx, off, group_end, entry);
         cursor
       }
       RestartSearch::Below(cand) => {

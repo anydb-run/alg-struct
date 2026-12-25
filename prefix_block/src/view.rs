@@ -17,32 +17,11 @@ pub(crate) struct Entry<'a> {
   pub(crate) next_offset: usize,
 }
 
-#[inline]
-pub(crate) fn decode_entry(data: &[u8], offset: usize) -> Result<Entry<'_>, Error> {
-  let rem = data.get(offset..).ok_or(Error::CorruptEntry)?;
-  let (shared_len, c1) = decode_u32(rem)?;
-  let rem = &rem[c1..];
-  let (suffix_len, c2) = decode_u32(rem)?;
-  let rem = &rem[c2..];
-  let (val_len, c3) = decode_u32(rem)?;
-  let header_len = c1
-    .checked_add(c2)
-    .and_then(|n| n.checked_add(c3))
-    .ok_or(Error::CorruptEntry)?;
-  let payload_start = offset.checked_add(header_len).ok_or(Error::CorruptEntry)?;
-  let val_start = payload_start
-    .checked_add(suffix_len)
-    .ok_or(Error::CorruptEntry)?;
-  let next_offset = val_start.checked_add(val_len).ok_or(Error::CorruptEntry)?;
-  if next_offset > data.len() {
-    return Err(Error::CorruptEntry);
-  }
-  Ok(Entry {
-    shared_len,
-    suffix: &data[payload_start..val_start],
-    val: &data[val_start..next_offset],
-    next_offset,
-  })
+pub(crate) struct EntryBounds {
+  pub(crate) offset: usize,
+  pub(crate) group_end: usize,
+  pub(crate) max_shared: Option<usize>,
+  pub(crate) must_exhaust_group: bool,
 }
 
 #[inline]
@@ -109,12 +88,14 @@ pub(crate) struct RestartCandidate {
   next_offset: usize,
   key_len: usize,
   lcp: usize,
+  group_end: usize,
 }
 
 pub(crate) enum RestartSearch<'a> {
   Exact {
     restart_idx: usize,
     off: usize,
+    group_end: usize,
     entry: Entry<'a>,
   },
   Below(Option<RestartCandidate>),
@@ -145,21 +126,17 @@ impl Block {
   /// Strictly validates the footer and restart index once, owning `raw` with zero copy.
   pub fn from_bytes(raw: Box<[u8]>) -> Result<Self, Error> {
     let view = BlockRef::from_bytes(&raw)?;
-    let data_len = view.data.len();
-    let restart_interval = view.restart_interval;
-    let entry_n = view.entry_n;
     let ef_restarts = match view.restarts {
       RestartTable::U16(_) => None,
       RestartTable::Ef(ef) => Some(EliasFano::from(ef)),
     };
-    let restart_end = raw.len() - FOOTER_LEN;
     Ok(Self {
-      raw,
-      data_len,
-      restart_end,
+      data_len: view.data.len(),
+      restart_end: raw.len() - FOOTER_LEN,
       ef_restarts,
-      restart_interval,
-      entry_n,
+      restart_interval: view.restart_interval,
+      entry_n: view.entry_n,
+      raw,
     })
   }
 
@@ -256,88 +233,56 @@ impl<'a> BlockRef<'a> {
     let body = &buf[..body_end];
     let footer = &buf[body_end..];
 
-    if footer[0..4] != MAGIC {
+    let (version, restart_interval, entry_n) = (
+      read_u16_le(footer, 4),
+      read_u16_le(footer, 6),
+      read_u32_le(footer, 8),
+    );
+    let (data_len, r_len, flags) = (
+      read_u32_le(footer, 12) as usize,
+      read_u32_le(footer, 16) as usize,
+      read_u32_le(footer, 20),
+    );
+    if footer[0..4] != MAGIC || version != VERSION || (flags != 0 && flags != FLAG_U16_RESTARTS) {
       return Err(Error::InvalidFormat);
     }
-    let version = read_u16_le(footer, 4);
-    if version != VERSION {
-      return Err(Error::InvalidFormat);
-    }
-    let restart_interval = read_u16_le(footer, 6);
     if restart_interval == 0 {
       return Err(Error::InvalidLayout);
     }
-    let entry_n = read_u32_le(footer, 8);
-    let data_len = read_u32_le(footer, 12) as usize;
-    let r_len = read_u32_le(footer, 16) as usize;
-    let flags = read_u32_le(footer, 20);
-    if flags != 0 && flags != FLAG_U16_RESTARTS {
-      return Err(Error::InvalidFormat);
-    }
-
     let expected_body = data_len.checked_add(r_len).ok_or(Error::InvalidLayout)?;
-    if body.len() < expected_body {
-      return Err(Error::Truncated);
-    }
-    if body.len() != expected_body {
-      return Err(Error::InvalidLayout);
+    match body.len().cmp(&expected_body) {
+      Ordering::Less => return Err(Error::Truncated),
+      Ordering::Greater => return Err(Error::InvalidLayout),
+      Ordering::Equal => {}
     }
 
-    let data = &body[..data_len];
-    let r_buf = &body[data_len..];
+    let (data, r_buf) = (&body[..data_len], &body[data_len..]);
     let restarts = if flags == FLAG_U16_RESTARTS {
       if !r_len.is_multiple_of(2) {
         return Err(Error::InvalidLayout);
       }
       RestartTable::U16(r_buf)
     } else {
-      let ef = EliasFanoRef::from_bytes(r_buf).map_err(|_| Error::InvalidLayout)?;
-      RestartTable::Ef(ef)
+      RestartTable::Ef(EliasFanoRef::from_bytes(r_buf).map_err(|_| Error::InvalidLayout)?)
     };
 
     if entry_n == 0 {
       if data_len != 0 || restarts.len() != 0 {
         return Err(Error::InvalidLayout);
       }
-      return Ok(Self {
-        data,
-        restarts,
-        restart_interval,
-        entry_n,
-      });
-    }
-
-    if data_len == 0 {
-      return Err(Error::InvalidLayout);
-    }
-    let expected_restart = (entry_n as usize).div_ceil(restart_interval as usize);
-    if restarts.len() != expected_restart {
-      return Err(Error::InvalidLayout);
-    }
-
-    let mut prev_off: Option<usize> = None;
-    for idx in 0..restarts.len() {
-      let off = restarts.get(idx).ok_or(Error::InvalidLayout)?;
-      match prev_off {
-        None => {
-          if off != 0 {
-            return Err(Error::InvalidLayout);
-          }
-        }
-        Some(prev) => {
-          if off <= prev {
-            return Err(Error::InvalidLayout);
-          }
-        }
-      }
-      if off >= data_len {
+    } else {
+      let expected_restart = (entry_n as usize).div_ceil(restart_interval as usize);
+      if data_len == 0 || restarts.len() != expected_restart {
         return Err(Error::InvalidLayout);
       }
-      // Every restart entry must begin with canonical shared_len == 0.
-      if data[off] != 0 {
-        return Err(Error::InvalidLayout);
+      let mut prev_off: Option<usize> = None;
+      for idx in 0..restarts.len() {
+        let off = restarts.get(idx).ok_or(Error::InvalidLayout)?;
+        if !prev_off.map_or(off == 0, |prev| off > prev) || off >= data_len || data[off] != 0 {
+          return Err(Error::InvalidLayout);
+        }
+        prev_off = Some(off);
       }
-      prev_off = Some(off);
     }
 
     Ok(Self {
@@ -376,9 +321,60 @@ impl<'a> BlockRef<'a> {
   }
 
   #[inline]
-  fn decode_restart_val(&self, restart_idx: usize) -> Option<&'a [u8]> {
-    let off = self.restarts.get(restart_idx)?;
-    decode_entry(self.data, off).ok().map(|entry| entry.val)
+  pub(crate) fn decode_group_entry(&self, bounds: EntryBounds) -> Result<Entry<'a>, Error> {
+    let rem = self.data.get(bounds.offset..).ok_or(Error::CorruptEntry)?;
+    let (shared_len, c1) = decode_u32(rem)?;
+    let rem = &rem[c1..];
+    let (suffix_len, c2) = decode_u32(rem)?;
+    let rem = &rem[c2..];
+    let (val_len, c3) = decode_u32(rem)?;
+    let header_len = c1
+      .checked_add(c2)
+      .and_then(|n| n.checked_add(c3))
+      .ok_or(Error::CorruptEntry)?;
+    let payload_start = bounds
+      .offset
+      .checked_add(header_len)
+      .ok_or(Error::CorruptEntry)?;
+    let val_start = payload_start
+      .checked_add(suffix_len)
+      .ok_or(Error::CorruptEntry)?;
+    let next_offset = val_start.checked_add(val_len).ok_or(Error::CorruptEntry)?;
+    let shared_ok = bounds
+      .max_shared
+      .map_or(shared_len == 0, |max_s| shared_len <= max_s);
+    let span_ok = if bounds.must_exhaust_group {
+      next_offset == bounds.group_end
+    } else {
+      next_offset <= bounds.group_end
+    };
+    if next_offset > self.data.len() || !shared_ok || !span_ok {
+      return Err(Error::CorruptEntry);
+    }
+    Ok(Entry {
+      shared_len,
+      suffix: &self.data[payload_start..val_start],
+      val: &self.data[val_start..next_offset],
+      next_offset,
+    })
+  }
+
+  #[inline]
+  pub(crate) fn decode_restart_entry(
+    &self,
+    restart_idx: usize,
+  ) -> Result<(usize, usize, Entry<'a>), Error> {
+    let off = self.restarts.get(restart_idx).ok_or(Error::InvalidLayout)?;
+    let group_end = self.group_end(restart_idx).ok_or(Error::InvalidLayout)?;
+    let interval = self.restart_interval as usize;
+    let rem_entries = (self.entry_n as usize).saturating_sub(restart_idx * interval);
+    let entry = self.decode_group_entry(EntryBounds {
+      offset: off,
+      group_end,
+      max_shared: None,
+      must_exhaust_group: rem_entries == 1 || interval == 1,
+    })?;
+    Ok((off, group_end, entry))
   }
 
   pub(crate) fn search_restart(&self, key: &[u8]) -> Option<RestartSearch<'a>> {
@@ -392,17 +388,14 @@ impl<'a> BlockRef<'a> {
 
     while lo < hi {
       let mid = lo + (hi - lo) / 2;
-      let off = self.restarts.get(mid)?;
-      let entry = decode_entry(self.data, off).ok()?;
-      if entry.shared_len != 0 {
-        return None;
-      }
+      let (off, group_end, entry) = self.decode_restart_entry(mid).ok()?;
       let (ord, lcp) = cmp_key_with_lcp(entry.suffix, key);
       match ord {
         Ordering::Equal => {
           return Some(RestartSearch::Exact {
             restart_idx: mid,
             off,
+            group_end,
             entry,
           });
         }
@@ -412,6 +405,7 @@ impl<'a> BlockRef<'a> {
             next_offset: entry.next_offset,
             key_len: entry.suffix.len(),
             lcp,
+            group_end,
           });
           lo = mid + 1;
         }
@@ -432,20 +426,25 @@ impl<'a> BlockRef<'a> {
     let mut pos = cand.next_offset;
     let mut prev_len = cand.key_len;
     let mut lcp = cand.lcp;
-    let group_end = self.group_end(group_idx)?;
+    let group_end = cand.group_end;
     let interval = self.restart_interval as usize;
     let max_step = interval.saturating_sub(1);
     let group_rem = (self.entry_n as usize).saturating_sub(group_idx * interval + 1);
     let step_limit = max_step.min(group_rem);
 
-    for _ in 0..step_limit {
+    for step in 0..step_limit {
       if pos >= group_end {
         break;
       }
-      let entry = decode_entry(self.data, pos).ok()?;
-      if entry.next_offset > group_end || entry.shared_len > prev_len {
-        return None;
-      }
+      let must_exhaust_group = step + 1 == step_limit;
+      let entry = self
+        .decode_group_entry(EntryBounds {
+          offset: pos,
+          group_end,
+          max_shared: Some(prev_len),
+          must_exhaust_group,
+        })
+        .ok()?;
       pos = entry.next_offset;
       prev_len = entry.shared_len.checked_add(entry.suffix.len())?;
 
@@ -470,7 +469,10 @@ impl<'a> BlockRef<'a> {
     }
 
     if lower_bound && group_idx + 1 < self.restarts.len() {
-      return self.decode_restart_val(group_idx + 1);
+      return self
+        .decode_restart_entry(group_idx + 1)
+        .ok()
+        .map(|(_, _, entry)| entry.val);
     }
     None
   }
@@ -489,7 +491,10 @@ impl<'a> BlockRef<'a> {
     match self.search_restart(key)? {
       RestartSearch::Exact { entry, .. } => Some(entry.val),
       RestartSearch::Below(Some(cand)) => self.scan_group_for_key(cand, key, true),
-      RestartSearch::Below(None) => self.decode_restart_val(0),
+      RestartSearch::Below(None) => self
+        .decode_restart_entry(0)
+        .ok()
+        .map(|(_, _, entry)| entry.val),
     }
   }
 }

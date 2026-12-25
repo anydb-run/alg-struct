@@ -46,7 +46,6 @@ fn scan_state_requires_start_scan_and_handles_empty_block() {
   let single_owned = Block::from_bytes(single_raw.clone().into_boxed_slice()).unwrap();
   let single_ref = BlockRef::from_bytes(&single_raw).unwrap();
 
-  // Uninitialized default ScanState must fail explicitly on both empty and non-empty blocks.
   let mut state = ScanState::default();
   assert_eq!(empty_owned.next_from(&mut state), Err(Error::InvalidLayout));
   assert_eq!(empty_ref.next_from(&mut state), Err(Error::InvalidLayout));
@@ -56,7 +55,6 @@ fn scan_state_requires_start_scan_and_handles_empty_block() {
   );
   assert_eq!(single_ref.next_from(&mut state), Err(Error::InvalidLayout));
 
-  // Empty block initialized via start_scan yields Ok(None), while non-empty still rejects reuse without start_scan.
   empty_owned.start_scan(&mut state);
   assert_eq!(empty_owned.next_from(&mut state), Ok(None));
   assert_eq!(
@@ -132,7 +130,7 @@ fn scan_state_matches_cursor_across_restarts_intervals_and_single_key() {
 }
 
 #[test]
-fn scan_state_rejects_bidirectional_and_same_count_cross_block_mismatch() {
+fn scan_state_rejects_bidirectional_count_len_and_interval_mismatch() {
   let mut big_b = BlockBuilder::with_restart_interval(4);
   for idx in 0..64_usize {
     big_b
@@ -163,7 +161,7 @@ fn scan_state_rejects_bidirectional_and_same_count_cross_block_mismatch() {
 
   let mut state = ScanState::default();
 
-  // big -> small mismatch and reverse small -> big mismatch.
+  // big -> small and small -> big mismatches.
   big_owned.start_scan(&mut state);
   assert_eq!(
     short3_owned.next_from(&mut state),
@@ -174,7 +172,7 @@ fn scan_state_rejects_bidirectional_and_same_count_cross_block_mismatch() {
   short3_owned.start_scan(&mut state);
   assert_eq!(big_owned.next_from(&mut state), Err(Error::InvalidLayout));
 
-  // Same entry_cnt (3) with block_b.data_len > block_a.data_len after advancing 1 entry.
+  // Same entry_cnt (3), different data_len in both directions.
   short3_owned.start_scan(&mut state);
   assert_eq!(
     short3_owned.next_from(&mut state).unwrap(),
@@ -186,7 +184,6 @@ fn scan_state_rejects_bidirectional_and_same_count_cross_block_mismatch() {
     Err(Error::InvalidLayout)
   );
 
-  // Reverse same entry_cnt mismatch: larger data_len -> smaller data_len.
   long3_owned.start_scan(&mut state);
   assert_eq!(
     long3_owned.next_from(&mut state).unwrap(),
@@ -196,11 +193,91 @@ fn scan_state_rejects_bidirectional_and_same_count_cross_block_mismatch() {
     short3_owned.next_from(&mut state),
     Err(Error::InvalidLayout)
   );
+
+  // Same entry_cnt (4) and identical data_len, different restart_interval (2 vs 4).
+  let iv_entries = [
+    (b"a/00".as_slice(), b"v0".as_slice()),
+    (b"a/01".as_slice(), b"v1".as_slice()),
+    (b"b/00".as_slice(), b"v2".as_slice()),
+    (b"b/01".as_slice(), b"v3".as_slice()),
+  ];
+  let mut iv2_b = BlockBuilder::with_restart_interval(2);
+  let mut iv4_b = BlockBuilder::with_restart_interval(4);
+  for (k, v) in iv_entries {
+    iv2_b.push(k, v).unwrap();
+    iv4_b.push(k, v).unwrap();
+  }
+  let iv2_raw = iv2_b.finish();
+  let iv4_raw = iv4_b.finish();
+  let iv2_data_len = u32::from_le_bytes(
+    iv2_raw[iv2_raw.len() - FOOTER_LEN + 12..iv2_raw.len() - FOOTER_LEN + 16]
+      .try_into()
+      .unwrap(),
+  );
+  let iv4_data_len = u32::from_le_bytes(
+    iv4_raw[iv4_raw.len() - FOOTER_LEN + 12..iv4_raw.len() - FOOTER_LEN + 16]
+      .try_into()
+      .unwrap(),
+  );
+  assert_eq!(iv2_data_len, iv4_data_len);
+  let iv2_blk = Block::from_bytes(iv2_raw.into_boxed_slice()).unwrap();
+  let iv4_blk = Block::from_bytes(iv4_raw.into_boxed_slice()).unwrap();
+  assert_eq!(iv2_blk.len(), iv4_blk.len());
+  assert_ne!(iv2_blk.restart_interval(), iv4_blk.restart_interval());
+
+  iv2_blk.start_scan(&mut state);
+  assert_eq!(
+    iv2_blk.next_from(&mut state).unwrap(),
+    Some((b"a/00".as_slice(), b"v0".as_slice()))
+  );
+  assert_eq!(iv4_blk.next_from(&mut state), Err(Error::InvalidLayout));
+
+  iv4_blk.start_scan(&mut state);
+  assert_eq!(
+    iv4_blk.next_from(&mut state).unwrap(),
+    Some((b"a/00".as_slice(), b"v0".as_slice()))
+  );
+  assert_eq!(iv2_blk.next_from(&mut state), Err(Error::InvalidLayout));
 }
 
 #[test]
-fn scan_state_rejects_restart_misalignment_trailing_bytes_and_invalidates_on_error() {
-  // 1. Restart offset misalignment where the truncated landing byte happens to be `0x00`.
+fn all_read_paths_uniformly_reject_restart_overflow_misalignment_and_trailing_bytes() {
+  // 1. Restart entry val_len overflows across restarts[1] while remaining <= data_len.
+  let mut over_b = BlockBuilder::with_restart_interval(2);
+  let o0_k = b"grp/00".to_vec();
+  let o0_v = b"val-00".to_vec();
+  let o1_k = b"grp/01".to_vec();
+  let o1_v = b"val-01".to_vec();
+  let o2_k = b"grp/02".to_vec();
+  let o2_v = b"val-02-tail-pad".to_vec();
+  over_b.push(&o0_k, &o0_v).unwrap();
+  over_b.push(&o1_k, &o1_v).unwrap();
+  over_b.push(&o2_k, &o2_v).unwrap();
+  let mut over_raw = over_b.finish();
+  let o_data_len = u32::from_le_bytes(
+    over_raw[over_raw.len() - FOOTER_LEN + 12..over_raw.len() - FOOTER_LEN + 16]
+      .try_into()
+      .unwrap(),
+  ) as usize;
+  let o0_end = 3 + o0_k.len() + o0_v.len();
+  let restarts1_off = o0_end + 3 + 1 + o1_v.len();
+  assert!(restarts1_off < o_data_len);
+  let overflow_val_len = (restarts1_off - 3 - o0_k.len() + 2) as u8;
+  assert!(3 + o0_k.len() + overflow_val_len as usize <= o_data_len);
+  assert_eq!(over_raw[2], o0_v.len() as u8);
+  over_raw[2] = overflow_val_len;
+
+  let over_blk = Block::from_bytes(over_raw.into_boxed_slice()).unwrap();
+  let mut st = ScanState::default();
+  over_blk.start_scan(&mut st);
+  assert_eq!(over_blk.next_from(&mut st), Err(Error::CorruptEntry));
+  assert_eq!(over_blk.next_from(&mut st), Err(Error::InvalidLayout));
+  assert_eq!(over_blk.get(&o0_k), None);
+  assert_eq!(over_blk.lower_bound(&o0_k), None);
+  assert!(!over_blk.seek(&o0_k).valid());
+  assert!(!over_blk.iter().valid());
+
+  // 2. Non-restart group end stops short of restarts[1] at a 0x00 byte: rejected immediately at entry 1.
   let mut b = BlockBuilder::with_restart_interval(2);
   let e0_k = b"grp/00".to_vec();
   let e0_v = b"val-00".to_vec();
@@ -214,31 +291,27 @@ fn scan_state_rejects_restart_misalignment_trailing_bytes_and_invalidates_on_err
 
   let mut misalign_raw = b.finish();
   let e0_len = 3 + e0_k.len() + e0_v.len();
-  // e1 header: shared_len=5 (1B), suffix_len=1 (1B), val_len=8 (1B) at e0_len + 2.
   assert_eq!(misalign_raw[e0_len + 2], 8);
-  // Shortening val_len to 4 lands entry1.next_offset at e1_v[4] == 0x00, before restarts[1].
   misalign_raw[e0_len + 2] = 4;
 
   let misalign_blk = Block::from_bytes(misalign_raw.into_boxed_slice()).unwrap();
   let mut cur = misalign_blk.iter();
-  assert!(cur.advance());
+  assert!(cur.valid());
   assert!(!cur.advance());
+  assert!(!cur.valid());
+  assert_eq!(misalign_blk.get(&e1_k), None);
+  assert_eq!(misalign_blk.lower_bound(&e1_k), None);
+  assert!(!misalign_blk.seek(&e1_k).valid());
 
-  let mut st = ScanState::default();
   misalign_blk.start_scan(&mut st);
   assert_eq!(
     misalign_blk.next_from(&mut st).unwrap(),
     Some((e0_k.as_slice(), e0_v.as_slice()))
   );
-  assert_eq!(
-    misalign_blk.next_from(&mut st).unwrap(),
-    Some((e1_k.as_slice(), &e1_v[..4]))
-  );
   assert_eq!(misalign_blk.next_from(&mut st), Err(Error::CorruptEntry));
-  // Calling next_from again after error must stay invalidated rather than re-decoding offset.
   assert_eq!(misalign_blk.next_from(&mut st), Err(Error::InvalidLayout));
 
-  // 2. Single-key block with unconsumed trailing bytes after entry 0.
+  // 3. Single-key block with unconsumed trailing bytes rejected across all 5 read paths.
   let mut single_b = BlockBuilder::with_restart_interval(4);
   single_b.push(b"solo-k", b"abcdef").unwrap();
   let mut trailing_raw = single_b.finish();
@@ -248,6 +321,10 @@ fn scan_state_rejects_restart_misalignment_trailing_bytes_and_invalidates_on_err
   trailing_blk.start_scan(&mut st);
   assert_eq!(trailing_blk.next_from(&mut st), Err(Error::CorruptEntry));
   assert_eq!(trailing_blk.next_from(&mut st), Err(Error::InvalidLayout));
+  assert_eq!(trailing_blk.get(b"solo-k"), None);
+  assert_eq!(trailing_blk.lower_bound(b"solo-k"), None);
+  assert!(!trailing_blk.seek(b"solo-k").valid());
+  assert!(!trailing_blk.iter().valid());
 
   // Clean start_scan recovers from prior error state.
   let mut ok_b = BlockBuilder::new();
@@ -275,7 +352,6 @@ fn scan_state_rejects_corrupt_midstream_shared_prefix_and_truncated_span() {
       .unwrap(),
   ) as usize;
 
-  // Locate entry 1 immediately after entry 0 (`shared=0, suffix=15, val=6`).
   let entry1_off = 3 + 15 + 6;
   assert!(entry1_off + 3 < data_len);
 
