@@ -224,42 +224,17 @@ impl<'a> BlockRef<'a> {
     cursor
   }
 
-  /// Returns a cursor positioned at the first entry whose key is `>= target`.
-  pub fn seek(&self, target: &[u8]) -> Cursor<'a> {
-    let mut cursor = Cursor::new_invalid(*self);
-    let Some(hit) = self.search_restart(target) else {
-      return cursor;
-    };
-    match hit {
-      RestartSearch::Exact {
-        restart_idx,
-        off,
-        group_end,
-        entry,
-      } => {
-        cursor.set_from_restart(restart_idx, off, group_end, entry);
-        cursor
-      }
-      RestartSearch::Below(cand) => {
-        let start_restart = cand.map_or(0, |c| c.restart_idx);
-        if !cursor.load_restart(start_restart) {
-          return cursor;
-        }
-        while cursor.valid() && cursor.key_buf.as_slice() < target {
-          cursor.advance();
-        }
-        cursor
-      }
-    }
-  }
-
-  /// Returns a cursor positioned at the first entry whose key is `>= target` under `cmp`.
-  pub fn seek_with_cmp<F>(&self, target: &[u8], mut cmp: F) -> Cursor<'a>
+  fn seek_by<const BYTE_LCP: bool, F>(&self, target: &[u8], cmp: &mut F) -> Cursor<'a>
   where
     F: FnMut(&[u8], &[u8]) -> Ordering,
   {
     let mut cursor = Cursor::new_invalid(*self);
-    let Some(hit) = self.search_restart_with_cmp(target, &mut cmp) else {
+    let hit = if BYTE_LCP {
+      self.search_restart(target)
+    } else {
+      self.search_restart_with_cmp(target, cmp)
+    };
+    let Some(hit) = hit else {
       return cursor;
     };
     match hit {
@@ -283,5 +258,28 @@ impl<'a> BlockRef<'a> {
         cursor
       }
     }
+  }
+
+  /// Returns a cursor positioned at the first entry whose key is `>= target`.
+  ///
+  /// Blocks constructed with [`crate::BlockBuilder::push_with_cmp`] must always
+  /// be queried with the exact same total-order comparator via [`Self::seek_with_cmp`];
+  /// mixing comparators produces silently wrong results.
+  #[inline]
+  pub fn seek(&self, target: &[u8]) -> Cursor<'a> {
+    let mut byte_cmp = |a: &[u8], b: &[u8]| a.cmp(b);
+    self.seek_by::<true, _>(target, &mut byte_cmp)
+  }
+
+  /// Returns a cursor positioned at the first entry whose key is `>= target` under custom total
+  /// ordering `cmp`.
+  ///
+  /// Must use the exact same total-order comparator that built the block.
+  #[inline]
+  pub fn seek_with_cmp<F>(&self, target: &[u8], mut cmp: F) -> Cursor<'a>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    self.seek_by::<false, _>(target, &mut cmp)
   }
 }

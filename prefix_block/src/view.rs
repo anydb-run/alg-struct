@@ -83,10 +83,10 @@ impl<'a> RestartTable<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct RestartCandidate {
+pub(crate) struct RestartCandidate<'a> {
   pub(crate) restart_idx: usize,
   next_offset: usize,
-  key_len: usize,
+  head_suffix: &'a [u8],
   lcp: usize,
   group_end: usize,
 }
@@ -98,7 +98,7 @@ pub(crate) enum RestartSearch<'a> {
     group_end: usize,
     entry: Entry<'a>,
   },
-  Below(Option<RestartCandidate>),
+  Below(Option<RestartCandidate<'a>>),
 }
 
 /// Owned immutable prefix-compressed block validated once at construction.
@@ -180,12 +180,18 @@ impl Block {
   }
 
   /// Looks up `key` without re-validating the footer or restart index.
+  ///
+  /// Blocks constructed with [`crate::BlockBuilder::push_with_cmp`] must always
+  /// be queried with the exact same total-order comparator via [`Self::get_with_cmp`];
+  /// mixing comparators produces silently wrong results.
   #[inline]
   pub fn get(&self, key: &[u8]) -> Option<&[u8]> {
     self.as_ref().get(key)
   }
 
-  /// Looks up `key` under custom ordering `cmp` without re-validating the block.
+  /// Looks up `key` under custom total ordering `cmp` without re-validating the block.
+  ///
+  /// Must use the exact same total-order comparator that built the block.
   #[inline]
   pub fn get_with_cmp<F>(&self, key: &[u8], cmp: F) -> Option<&[u8]>
   where
@@ -195,12 +201,19 @@ impl Block {
   }
 
   /// Returns the value slice of the first entry whose key is `>= key` without heap allocation.
+  ///
+  /// Blocks constructed with [`crate::BlockBuilder::push_with_cmp`] must always
+  /// be queried with the exact same total-order comparator via [`Self::lower_bound_with_cmp`];
+  /// mixing comparators produces silently wrong results.
   #[inline]
   pub fn lower_bound(&self, key: &[u8]) -> Option<&[u8]> {
     self.as_ref().lower_bound(key)
   }
 
-  /// Returns the value slice of the first entry whose key is `>= key` under `cmp`.
+  /// Returns the value slice of the first entry whose key is `>= key` under custom total
+  /// ordering `cmp`.
+  ///
+  /// Must use the exact same total-order comparator that built the block.
   #[inline]
   pub fn lower_bound_with_cmp<F>(&self, key: &[u8], cmp: F) -> Option<&[u8]>
   where
@@ -216,12 +229,19 @@ impl Block {
   }
 
   /// Returns a cursor positioned at the first entry whose key is `>= target`.
+  ///
+  /// Blocks constructed with [`crate::BlockBuilder::push_with_cmp`] must always
+  /// be queried with the exact same total-order comparator via [`Self::seek_with_cmp`];
+  /// mixing comparators produces silently wrong results.
   #[inline]
   pub fn seek(&self, target: &[u8]) -> Cursor<'_> {
     self.as_ref().seek(target)
   }
 
-  /// Returns a cursor positioned at the first entry whose key is `>= target` under `cmp`.
+  /// Returns a cursor positioned at the first entry whose key is `>= target` under custom
+  /// total ordering `cmp`.
+  ///
+  /// Must use the exact same total-order comparator that built the block.
   #[inline]
   pub fn seek_with_cmp<F>(&self, target: &[u8], cmp: F) -> Cursor<'_>
   where
@@ -404,19 +424,22 @@ impl<'a> BlockRef<'a> {
     Ok((off, group_end, entry))
   }
 
-  pub(crate) fn search_restart(&self, key: &[u8]) -> Option<RestartSearch<'a>> {
+  fn search_restart_by<F>(&self, mut cmp_entry: F) -> Option<RestartSearch<'a>>
+  where
+    F: FnMut(&[u8]) -> (Ordering, usize),
+  {
     if self.entry_n == 0 {
       return None;
     }
 
     let mut lo = 0usize;
     let mut hi = self.restarts.len();
-    let mut best_restart: Option<RestartCandidate> = None;
+    let mut best_restart: Option<RestartCandidate<'a>> = None;
 
     while lo < hi {
       let mid = lo + (hi - lo) / 2;
       let (off, group_end, entry) = self.decode_restart_entry(mid).ok()?;
-      let (ord, lcp) = cmp_key_with_lcp(entry.suffix, key);
+      let (ord, lcp) = cmp_entry(entry.suffix);
       match ord {
         Ordering::Equal => {
           return Some(RestartSearch::Exact {
@@ -430,7 +453,7 @@ impl<'a> BlockRef<'a> {
           best_restart = Some(RestartCandidate {
             restart_idx: mid,
             next_offset: entry.next_offset,
-            key_len: entry.suffix.len(),
+            head_suffix: entry.suffix,
             lcp,
             group_end,
           });
@@ -443,15 +466,32 @@ impl<'a> BlockRef<'a> {
     Some(RestartSearch::Below(best_restart))
   }
 
+  #[inline]
+  pub(crate) fn search_restart(&self, key: &[u8]) -> Option<RestartSearch<'a>> {
+    self.search_restart_by(|entry| cmp_key_with_lcp(entry, key))
+  }
+
+  #[inline]
+  pub(crate) fn search_restart_with_cmp<F>(
+    &self,
+    key: &[u8],
+    cmp: &mut F,
+  ) -> Option<RestartSearch<'a>>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    self.search_restart_by(|entry| (cmp(entry, key), 0))
+  }
+
   fn scan_group_for_key(
     &self,
-    cand: RestartCandidate,
+    cand: RestartCandidate<'a>,
     key: &[u8],
     lower_bound: bool,
   ) -> Option<&'a [u8]> {
     let group_idx = cand.restart_idx;
     let mut pos = cand.next_offset;
-    let mut prev_len = cand.key_len;
+    let mut prev_len = cand.head_suffix.len();
     let mut lcp = cand.lcp;
     let group_end = cand.group_end;
     let interval = self.restart_interval as usize;
@@ -501,54 +541,9 @@ impl<'a> BlockRef<'a> {
     None
   }
 
-  pub(crate) fn search_restart_with_cmp<F>(
-    &self,
-    key: &[u8],
-    cmp: &mut F,
-  ) -> Option<RestartSearch<'a>>
-  where
-    F: FnMut(&[u8], &[u8]) -> Ordering,
-  {
-    if self.entry_n == 0 {
-      return None;
-    }
-
-    let mut lo = 0usize;
-    let mut hi = self.restarts.len();
-    let mut best_restart: Option<RestartCandidate> = None;
-
-    while lo < hi {
-      let mid = lo + (hi - lo) / 2;
-      let (off, group_end, entry) = self.decode_restart_entry(mid).ok()?;
-      match cmp(entry.suffix, key) {
-        Ordering::Equal => {
-          return Some(RestartSearch::Exact {
-            restart_idx: mid,
-            off,
-            group_end,
-            entry,
-          });
-        }
-        Ordering::Less => {
-          best_restart = Some(RestartCandidate {
-            restart_idx: mid,
-            next_offset: entry.next_offset,
-            key_len: entry.suffix.len(),
-            lcp: 0,
-            group_end,
-          });
-          lo = mid + 1;
-        }
-        Ordering::Greater => hi = mid,
-      }
-    }
-
-    Some(RestartSearch::Below(best_restart))
-  }
-
   fn scan_group_with_cmp<F>(
     &self,
-    cand: RestartCandidate,
+    cand: RestartCandidate<'a>,
     key: &[u8],
     lower_bound: bool,
     cmp: &mut F,
@@ -557,23 +552,32 @@ impl<'a> BlockRef<'a> {
     F: FnMut(&[u8], &[u8]) -> Ordering,
   {
     let group_idx = cand.restart_idx;
-    let (_, _, head) = self.decode_restart_entry(group_idx).ok()?;
-    let mut stack = [0_u8; 128];
-    let mut heap = Vec::new();
-    let mut len = head.suffix.len();
-    let mut on_heap = len > stack.len();
-    if on_heap {
-      heap.extend_from_slice(head.suffix);
-    } else {
-      stack[..len].copy_from_slice(head.suffix);
-    }
-
-    let mut pos = cand.next_offset;
-    let group_end = cand.group_end;
     let interval = self.restart_interval as usize;
     let max_step = interval.saturating_sub(1);
     let group_rem = (self.entry_n as usize).saturating_sub(group_idx * interval + 1);
     let step_limit = max_step.min(group_rem);
+    if step_limit == 0 {
+      if lower_bound && group_idx + 1 < self.restarts.len() {
+        return self
+          .decode_restart_entry(group_idx + 1)
+          .ok()
+          .map(|(_, _, entry)| entry.val);
+      }
+      return None;
+    }
+
+    let mut stack = [0_u8; 128];
+    let mut heap = Vec::new();
+    let mut len = cand.head_suffix.len();
+    let mut on_heap = len > stack.len();
+    if on_heap {
+      heap.extend_from_slice(cand.head_suffix);
+    } else {
+      stack[..len].copy_from_slice(cand.head_suffix);
+    }
+
+    let mut pos = cand.next_offset;
+    let group_end = cand.group_end;
 
     for step in 0..step_limit {
       let must_exhaust_group = step + 1 == step_limit;
@@ -620,51 +624,83 @@ impl<'a> BlockRef<'a> {
     None
   }
 
-  /// Looks up `key` without heap allocation, returning a borrowed value slice on exact match.
-  pub fn get(&self, key: &[u8]) -> Option<&'a [u8]> {
-    match self.search_restart(key)? {
+  fn lookup_by<const BYTE_LCP: bool, F>(
+    &self,
+    key: &[u8],
+    lower_bound: bool,
+    cmp: &mut F,
+  ) -> Option<&'a [u8]>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    let hit = if BYTE_LCP {
+      self.search_restart(key)
+    } else {
+      self.search_restart_with_cmp(key, cmp)
+    }?;
+    match hit {
       RestartSearch::Exact { entry, .. } => Some(entry.val),
-      RestartSearch::Below(Some(cand)) => self.scan_group_for_key(cand, key, false),
-      RestartSearch::Below(None) => None,
+      RestartSearch::Below(Some(cand)) => {
+        if BYTE_LCP {
+          self.scan_group_for_key(cand, key, lower_bound)
+        } else {
+          self.scan_group_with_cmp(cand, key, lower_bound, cmp)
+        }
+      }
+      RestartSearch::Below(None) => lower_bound
+        .then(|| {
+          self
+            .decode_restart_entry(0)
+            .ok()
+            .map(|(_, _, entry)| entry.val)
+        })
+        .flatten(),
     }
   }
 
-  /// Looks up `key` under custom ordering `cmp`, returning a borrowed value slice on exact match.
+  /// Looks up `key` without heap allocation, returning a borrowed value slice on exact match.
+  ///
+  /// Blocks constructed with [`crate::BlockBuilder::push_with_cmp`] must always
+  /// be queried with the exact same total-order comparator via [`Self::get_with_cmp`];
+  /// mixing comparators produces silently wrong results.
+  #[inline]
+  pub fn get(&self, key: &[u8]) -> Option<&'a [u8]> {
+    let mut byte_cmp = |a: &[u8], b: &[u8]| a.cmp(b);
+    self.lookup_by::<true, _>(key, false, &mut byte_cmp)
+  }
+
+  /// Looks up `key` under custom total ordering `cmp`, returning a borrowed value slice on exact
+  /// match.
+  ///
+  /// Must use the exact same total-order comparator that built the block.
+  #[inline]
   pub fn get_with_cmp<F>(&self, key: &[u8], mut cmp: F) -> Option<&'a [u8]>
   where
     F: FnMut(&[u8], &[u8]) -> Ordering,
   {
-    match self.search_restart_with_cmp(key, &mut cmp)? {
-      RestartSearch::Exact { entry, .. } => Some(entry.val),
-      RestartSearch::Below(Some(cand)) => self.scan_group_with_cmp(cand, key, false, &mut cmp),
-      RestartSearch::Below(None) => None,
-    }
+    self.lookup_by::<false, _>(key, false, &mut cmp)
   }
 
   /// Returns the value slice of the first entry whose key is `>= key` without heap allocation.
+  ///
+  /// Blocks constructed with [`crate::BlockBuilder::push_with_cmp`] must always
+  /// be queried with the exact same total-order comparator via [`Self::lower_bound_with_cmp`];
+  /// mixing comparators produces silently wrong results.
+  #[inline]
   pub fn lower_bound(&self, key: &[u8]) -> Option<&'a [u8]> {
-    match self.search_restart(key)? {
-      RestartSearch::Exact { entry, .. } => Some(entry.val),
-      RestartSearch::Below(Some(cand)) => self.scan_group_for_key(cand, key, true),
-      RestartSearch::Below(None) => self
-        .decode_restart_entry(0)
-        .ok()
-        .map(|(_, _, entry)| entry.val),
-    }
+    let mut byte_cmp = |a: &[u8], b: &[u8]| a.cmp(b);
+    self.lookup_by::<true, _>(key, true, &mut byte_cmp)
   }
 
-  /// Returns the value slice of the first entry whose key is `>= key` under custom ordering `cmp`.
+  /// Returns the value slice of the first entry whose key is `>= key` under custom total
+  /// ordering `cmp`.
+  ///
+  /// Must use the exact same total-order comparator that built the block.
+  #[inline]
   pub fn lower_bound_with_cmp<F>(&self, key: &[u8], mut cmp: F) -> Option<&'a [u8]>
   where
     F: FnMut(&[u8], &[u8]) -> Ordering,
   {
-    match self.search_restart_with_cmp(key, &mut cmp)? {
-      RestartSearch::Exact { entry, .. } => Some(entry.val),
-      RestartSearch::Below(Some(cand)) => self.scan_group_with_cmp(cand, key, true, &mut cmp),
-      RestartSearch::Below(None) => self
-        .decode_restart_entry(0)
-        .ok()
-        .map(|(_, _, entry)| entry.val),
-    }
+    self.lookup_by::<false, _>(key, true, &mut cmp)
   }
 }
