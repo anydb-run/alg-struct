@@ -1,6 +1,6 @@
 //! Zero-copy borrowed block view and owned immutable block wrapper.
 
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec::Vec};
 use core::{cmp::Ordering, fmt};
 
 use eliasfano::{EliasFano, EliasFanoRef};
@@ -185,10 +185,28 @@ impl Block {
     self.as_ref().get(key)
   }
 
+  /// Looks up `key` under custom ordering `cmp` without re-validating the block.
+  #[inline]
+  pub fn get_with_cmp<F>(&self, key: &[u8], cmp: F) -> Option<&[u8]>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    self.as_ref().get_with_cmp(key, cmp)
+  }
+
   /// Returns the value slice of the first entry whose key is `>= key` without heap allocation.
   #[inline]
   pub fn lower_bound(&self, key: &[u8]) -> Option<&[u8]> {
     self.as_ref().lower_bound(key)
+  }
+
+  /// Returns the value slice of the first entry whose key is `>= key` under `cmp`.
+  #[inline]
+  pub fn lower_bound_with_cmp<F>(&self, key: &[u8], cmp: F) -> Option<&[u8]>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    self.as_ref().lower_bound_with_cmp(key, cmp)
   }
 
   /// Returns a cursor positioned at the first entry.
@@ -201,6 +219,15 @@ impl Block {
   #[inline]
   pub fn seek(&self, target: &[u8]) -> Cursor<'_> {
     self.as_ref().seek(target)
+  }
+
+  /// Returns a cursor positioned at the first entry whose key is `>= target` under `cmp`.
+  #[inline]
+  pub fn seek_with_cmp<F>(&self, target: &[u8], cmp: F) -> Cursor<'_>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    self.as_ref().seek_with_cmp(target, cmp)
   }
 }
 
@@ -474,6 +501,125 @@ impl<'a> BlockRef<'a> {
     None
   }
 
+  pub(crate) fn search_restart_with_cmp<F>(
+    &self,
+    key: &[u8],
+    cmp: &mut F,
+  ) -> Option<RestartSearch<'a>>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    if self.entry_n == 0 {
+      return None;
+    }
+
+    let mut lo = 0usize;
+    let mut hi = self.restarts.len();
+    let mut best_restart: Option<RestartCandidate> = None;
+
+    while lo < hi {
+      let mid = lo + (hi - lo) / 2;
+      let (off, group_end, entry) = self.decode_restart_entry(mid).ok()?;
+      match cmp(entry.suffix, key) {
+        Ordering::Equal => {
+          return Some(RestartSearch::Exact {
+            restart_idx: mid,
+            off,
+            group_end,
+            entry,
+          });
+        }
+        Ordering::Less => {
+          best_restart = Some(RestartCandidate {
+            restart_idx: mid,
+            next_offset: entry.next_offset,
+            key_len: entry.suffix.len(),
+            lcp: 0,
+            group_end,
+          });
+          lo = mid + 1;
+        }
+        Ordering::Greater => hi = mid,
+      }
+    }
+
+    Some(RestartSearch::Below(best_restart))
+  }
+
+  fn scan_group_with_cmp<F>(
+    &self,
+    cand: RestartCandidate,
+    key: &[u8],
+    lower_bound: bool,
+    cmp: &mut F,
+  ) -> Option<&'a [u8]>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    let group_idx = cand.restart_idx;
+    let (_, _, head) = self.decode_restart_entry(group_idx).ok()?;
+    let mut stack = [0_u8; 128];
+    let mut heap = Vec::new();
+    let mut len = head.suffix.len();
+    let mut on_heap = len > stack.len();
+    if on_heap {
+      heap.extend_from_slice(head.suffix);
+    } else {
+      stack[..len].copy_from_slice(head.suffix);
+    }
+
+    let mut pos = cand.next_offset;
+    let group_end = cand.group_end;
+    let interval = self.restart_interval as usize;
+    let max_step = interval.saturating_sub(1);
+    let group_rem = (self.entry_n as usize).saturating_sub(group_idx * interval + 1);
+    let step_limit = max_step.min(group_rem);
+
+    for step in 0..step_limit {
+      let must_exhaust_group = step + 1 == step_limit;
+      let entry = self
+        .decode_group_entry(EntryBounds {
+          offset: pos,
+          group_end,
+          max_shared: Some(len),
+          must_exhaust_group,
+        })
+        .ok()?;
+      pos = entry.next_offset;
+      let new_len = entry.shared_len.checked_add(entry.suffix.len())?;
+      if !on_heap && new_len > stack.len() {
+        heap.reserve(new_len);
+        heap.extend_from_slice(&stack[..entry.shared_len]);
+        heap.extend_from_slice(entry.suffix);
+        on_heap = true;
+      } else if on_heap {
+        heap.truncate(entry.shared_len);
+        heap.extend_from_slice(entry.suffix);
+      } else {
+        stack[entry.shared_len..new_len].copy_from_slice(entry.suffix);
+      }
+      len = new_len;
+      let reconstructed = if on_heap {
+        heap.as_slice()
+      } else {
+        &stack[..len]
+      };
+      match cmp(reconstructed, key) {
+        Ordering::Equal => return Some(entry.val),
+        Ordering::Less => {}
+        Ordering::Greater => return lower_bound.then_some(entry.val),
+      }
+    }
+
+    if lower_bound && group_idx + 1 < self.restarts.len() {
+      return self
+        .decode_restart_entry(group_idx + 1)
+        .ok()
+        .map(|(_, _, entry)| entry.val);
+    }
+    None
+  }
+
   /// Looks up `key` without heap allocation, returning a borrowed value slice on exact match.
   pub fn get(&self, key: &[u8]) -> Option<&'a [u8]> {
     match self.search_restart(key)? {
@@ -483,11 +629,38 @@ impl<'a> BlockRef<'a> {
     }
   }
 
+  /// Looks up `key` under custom ordering `cmp`, returning a borrowed value slice on exact match.
+  pub fn get_with_cmp<F>(&self, key: &[u8], mut cmp: F) -> Option<&'a [u8]>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    match self.search_restart_with_cmp(key, &mut cmp)? {
+      RestartSearch::Exact { entry, .. } => Some(entry.val),
+      RestartSearch::Below(Some(cand)) => self.scan_group_with_cmp(cand, key, false, &mut cmp),
+      RestartSearch::Below(None) => None,
+    }
+  }
+
   /// Returns the value slice of the first entry whose key is `>= key` without heap allocation.
   pub fn lower_bound(&self, key: &[u8]) -> Option<&'a [u8]> {
     match self.search_restart(key)? {
       RestartSearch::Exact { entry, .. } => Some(entry.val),
       RestartSearch::Below(Some(cand)) => self.scan_group_for_key(cand, key, true),
+      RestartSearch::Below(None) => self
+        .decode_restart_entry(0)
+        .ok()
+        .map(|(_, _, entry)| entry.val),
+    }
+  }
+
+  /// Returns the value slice of the first entry whose key is `>= key` under custom ordering `cmp`.
+  pub fn lower_bound_with_cmp<F>(&self, key: &[u8], mut cmp: F) -> Option<&'a [u8]>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    match self.search_restart_with_cmp(key, &mut cmp)? {
+      RestartSearch::Exact { entry, .. } => Some(entry.val),
+      RestartSearch::Below(Some(cand)) => self.scan_group_with_cmp(cand, key, true, &mut cmp),
       RestartSearch::Below(None) => self
         .decode_restart_entry(0)
         .ok()

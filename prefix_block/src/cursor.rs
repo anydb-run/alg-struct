@@ -1,7 +1,7 @@
 //! Bidirectional cursor over a [`BlockRef`].
 
 use alloc::vec::Vec;
-use core::fmt;
+use core::{cmp::Ordering, fmt};
 
 use crate::view::{BlockRef, Entry, EntryBounds, RestartSearch};
 
@@ -246,6 +246,38 @@ impl<'a> BlockRef<'a> {
           return cursor;
         }
         while cursor.valid() && cursor.key_buf.as_slice() < target {
+          cursor.advance();
+        }
+        cursor
+      }
+    }
+  }
+
+  /// Returns a cursor positioned at the first entry whose key is `>= target` under `cmp`.
+  pub fn seek_with_cmp<F>(&self, target: &[u8], mut cmp: F) -> Cursor<'a>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    let mut cursor = Cursor::new_invalid(*self);
+    let Some(hit) = self.search_restart_with_cmp(target, &mut cmp) else {
+      return cursor;
+    };
+    match hit {
+      RestartSearch::Exact {
+        restart_idx,
+        off,
+        group_end,
+        entry,
+      } => {
+        cursor.set_from_restart(restart_idx, off, group_end, entry);
+        cursor
+      }
+      RestartSearch::Below(cand) => {
+        let start_restart = cand.map_or(0, |c| c.restart_idx);
+        if !cursor.load_restart(start_restart) {
+          return cursor;
+        }
+        while cursor.valid() && cmp(cursor.key_buf.as_slice(), target) == Ordering::Less {
           cursor.advance();
         }
         cursor

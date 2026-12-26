@@ -1,6 +1,7 @@
 //! Ordered prefix-delta block builder.
 
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 use eliasfano::EliasFano;
 
@@ -76,8 +77,20 @@ impl BlockBuilder {
   }
 
   /// Appends a key-value pair; `key` must be strictly greater than the previous key.
+  #[inline]
   pub fn push(&mut self, key: &[u8], val: &[u8]) -> Result<(), Error> {
-    if self.entry_n > 0 && key <= self.prev_key.as_slice() {
+    self.push_with_cmp(key, val, Ord::cmp)
+  }
+
+  /// Appends a key-value pair validated under custom total ordering `cmp`.
+  ///
+  /// Prefix delta compression still encodes the raw common prefix length with the
+  /// previous key, while strict monotonic ordering is checked with `cmp`.
+  pub fn push_with_cmp<F>(&mut self, key: &[u8], val: &[u8], mut cmp: F) -> Result<(), Error>
+  where
+    F: FnMut(&[u8], &[u8]) -> Ordering,
+  {
+    if self.entry_n > 0 && cmp(key, self.prev_key.as_slice()) != Ordering::Greater {
       return Err(Error::NotSorted);
     }
     if self.entry_n == u32::MAX {
