@@ -67,7 +67,7 @@ fn split_cmp_handles_prefix_keys_a_and_ab_across_restarts() -> TestResult {
     Err(BlockError::NotSorted)
   ));
 
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   let block = Block::from_bytes(raw.clone().into_boxed_slice())?;
   let view = BlockRef::from_bytes(&raw)?;
 
@@ -150,7 +150,7 @@ fn split_cmp_handles_long_keys_stack_to_heap_empty_user_and_short_keys() -> Test
   for (k, v) in &entries {
     builder.push_with_cmp(k, v, split_mvcc_cmp)?;
   }
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   let view = BlockRef::from_bytes(&raw)?;
 
   for (k, v) in &entries {
@@ -185,7 +185,7 @@ fn split_cmp_restart_interval_one_step_limit_zero() -> TestResult {
   for (k, v) in [(&k0, b"v0"), (&k1, b"v1"), (&k2, b"v2")] {
     builder.push_with_cmp(k, v, split_mvcc_cmp)?;
   }
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   let view = BlockRef::from_bytes(&raw)?;
 
   assert_eq!(

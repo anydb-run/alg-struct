@@ -13,7 +13,7 @@ fn main() {
       .expect("sorted key");
   }
 
-  let encoded = builder.finish();
+  let encoded = builder.finish().expect("valid restart layout");
   println!(
     "entries=64 raw_bytes={raw_len} encoded_bytes={} ratio={:.2}x",
     encoded.len(),

@@ -19,7 +19,7 @@ fn jumbo_block_1024_restarts_owned_and_ref_equivalence() {
     builder.push(&k, &v).expect("push sorted entry");
     expected.push((k, v));
   }
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   assert!(
     raw.len() > u16::MAX as usize,
     "expected >64 KiB block to use Elias-Fano restarts, got {} bytes",
@@ -103,7 +103,7 @@ fn u16_restart_block_owned_roundtrip() {
     builder.push(&k, &v).unwrap();
     expected.push((k, v));
   }
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   assert!(raw.len() <= u16::MAX as usize);
   let owned = Block::from_bytes(raw.into_boxed_slice()).unwrap();
   for (k, v) in &expected {

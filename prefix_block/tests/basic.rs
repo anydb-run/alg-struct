@@ -19,7 +19,7 @@ fn empty_block_roundtrip() {
   let builder = BlockBuilder::new();
   assert!(builder.is_empty());
   assert_eq!(builder.len(), 0);
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   let view = BlockRef::from_bytes(&raw).expect("empty block valid");
   assert!(view.is_empty());
   assert_eq!(view.len(), 0);
@@ -46,7 +46,7 @@ fn single_entry_roundtrip() {
   let mut builder = BlockBuilder::with_restart_interval(0);
   builder.push(b"alpha", b"123").expect("push");
   assert_eq!(builder.len(), 1);
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   let view = BlockRef::from_bytes(&raw).expect("decode");
   assert_eq!(view.len(), 1);
   assert_eq!(view.restart_interval(), 1);
@@ -80,7 +80,7 @@ fn rejects_duplicate_and_out_of_order() {
   builder.push(b"ba", b"3").expect("strictly greater");
   assert_eq!(builder.len(), 2);
 
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   let view = BlockRef::from_bytes(&raw).expect("valid");
   assert_eq!(view.get(b"b"), Some(b"1".as_slice()));
   assert_eq!(view.get(b"ba"), Some(b"3".as_slice()));
@@ -97,7 +97,7 @@ fn shared_prefix_compression_ratio() {
     builder.push(&k, &v).expect("push");
     pair_li.push((k, v));
   }
-  let encoded = builder.finish();
+  let encoded = builder.finish().expect("valid restart layout");
   assert!(
     encoded.len() * 3 < raw_size,
     "expected strong prefix compression: encoded={} raw={raw_size}",
@@ -122,7 +122,7 @@ fn restart_interval_boundaries_and_cursor_equivalence() {
     }
     let mut raw = b"prefix-pad".to_vec();
     let start = raw.len();
-    builder.finish_into(&mut raw);
+    builder.finish_into(&mut raw).expect("valid restart layout");
     let view = BlockRef::from_bytes(&raw[start..]).expect("decode");
     assert_eq!(view.len(), pair_li.len());
     assert_eq!(view.restart_interval(), interval);
@@ -187,7 +187,7 @@ fn corrupted_and_truncated_inputs_never_panic() {
     let (k, v) = tenant_pair(idx);
     builder.push(&k, &v).expect("push");
   }
-  let valid = builder.finish();
+  let valid = builder.finish().expect("valid restart layout");
 
   // Truncate at every prefix length.
   for cut in 0..valid.len() {
@@ -301,7 +301,7 @@ fn empty_key_and_prefix_edge_cases() {
   for (idx, k) in key_li.iter().enumerate() {
     builder.push(k, &[idx as u8]).expect("push");
   }
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   let view = BlockRef::from_bytes(&raw).expect("decode");
   for (idx, k) in key_li.iter().enumerate() {
     assert_eq!(view.get(k), Some([idx as u8].as_slice()));
@@ -362,7 +362,7 @@ fn owned_block_round_trip_and_invalid_layout() {
     let (k, v) = tenant_pair(idx);
     builder.push(&k, &v).expect("push");
   }
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   let owned = Block::from_bytes(raw.clone().into_boxed_slice()).expect("owned decode");
   assert_eq!(owned.len(), 24);
   assert!(!owned.is_empty());
@@ -386,7 +386,7 @@ fn owned_block_round_trip_and_invalid_layout() {
   }
   assert_eq!(seen, 24);
 
-  let empty_raw = BlockBuilder::new().finish();
+  let empty_raw = BlockBuilder::new().finish().expect("valid restart layout");
   let empty = Block::from_bytes(empty_raw.into_boxed_slice()).expect("empty owned");
   assert!(empty.is_empty());
   assert_eq!(empty.get(b"a"), None);
@@ -404,7 +404,7 @@ fn lower_bound_zero_alloc_matches_seek_across_group_boundaries() {
     let v = vec![i as u8];
     builder.push(&k, &v).unwrap();
   }
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   let view = BlockRef::from_bytes(&raw).unwrap();
 
   // Before first entry -> returns entry 0.
@@ -420,7 +420,7 @@ fn lower_bound_zero_alloc_matches_seek_across_group_boundaries() {
   // Past last entry -> None.
   assert_eq!(view.lower_bound(b"tenant/0001/row_0040"), None);
   // Empty block -> None.
-  let empty_raw = BlockBuilder::new().finish();
+  let empty_raw = BlockBuilder::new().finish().expect("valid restart layout");
   let empty = BlockRef::from_bytes(&empty_raw).unwrap();
   assert_eq!(empty.lower_bound(b"a"), None);
 }
@@ -433,7 +433,7 @@ fn jumbo_elias_fano_block_roundtrip() {
     let key = format!("jumbo/k-{idx:06}");
     builder.push(key.as_bytes(), &val).expect("push");
   }
-  let raw = builder.finish();
+  let raw = builder.finish().expect("valid restart layout");
   assert!(raw.len() > u16::MAX as usize);
   let view = BlockRef::from_bytes(&raw).expect("decode jumbo block");
   assert_eq!(view.len(), 800);
@@ -447,4 +447,22 @@ fn jumbo_elias_fano_block_roundtrip() {
   assert_eq!(cur.key(), Some(b"jumbo/k-000400".as_slice()));
   assert!(cur.prev());
   assert_eq!(cur.key(), Some(b"jumbo/k-000399".as_slice()));
+}
+
+#[test]
+fn large_restart_table_appends_the_same_bytes_as_finish() {
+  let mut builder = BlockBuilder::with_restart_interval(1);
+  let value = vec![7u8; 4096];
+  for i in 0..18u8 {
+    builder.push(&[i], &value).expect("ordered keys");
+  }
+  let block = builder.clone().finish().expect("encode large block");
+  let mut output = b"header".to_vec();
+  builder
+    .finish_into(&mut output)
+    .expect("append large block");
+  assert_eq!(&output[..6], b"header");
+  assert_eq!(&output[6..], block);
+  let view = BlockRef::from_bytes(&output[6..]).expect("decode large block");
+  assert_eq!(view.get(&[17]), Some(value.as_slice()));
 }

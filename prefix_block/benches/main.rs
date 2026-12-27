@@ -49,7 +49,7 @@ fn main() {
     for (k, v) in &pair_li {
       builder.push(black_box(k), black_box(v)).expect("sorted");
     }
-    encoded = black_box(builder.finish());
+    encoded = black_box(builder.finish().expect("valid restart layout"));
   }
   let build_ns = t0.elapsed().as_nanos() as f64 / (ITERS * N) as f64;
   let ratio = raw_len as f64 / encoded.len() as f64;

@@ -36,13 +36,13 @@ fn scan_all_ref(view: &BlockRef<'_>, state: &mut ScanState) -> Vec<(Vec<u8>, Vec
 
 #[test]
 fn scan_state_requires_start_scan_and_handles_empty_block() {
-  let empty = BlockBuilder::new().finish();
+  let empty = BlockBuilder::new().finish().expect("valid restart layout");
   let empty_owned = Block::from_bytes(empty.clone().into_boxed_slice()).unwrap();
   let empty_ref = BlockRef::from_bytes(&empty).unwrap();
 
   let mut single_b = BlockBuilder::with_restart_interval(1);
   single_b.push(b"only-key", b"only-val").unwrap();
-  let single_raw = single_b.finish();
+  let single_raw = single_b.finish().expect("valid restart layout");
   let single_owned = Block::from_bytes(single_raw.clone().into_boxed_slice()).unwrap();
   let single_ref = BlockRef::from_bytes(&single_raw).unwrap();
 
@@ -94,7 +94,7 @@ fn scan_state_matches_cursor_across_restarts_intervals_and_single_key() {
     for (k, v) in &entries {
       builder.push(k, v).unwrap();
     }
-    let raw = builder.finish();
+    let raw = builder.finish().expect("valid restart layout");
     let owned = Block::from_bytes(raw.clone().into_boxed_slice()).unwrap();
     let borrowed = BlockRef::from_bytes(&raw).unwrap();
     let cursor_entries = collect_cursor(borrowed);
@@ -117,7 +117,7 @@ fn scan_state_matches_cursor_across_restarts_intervals_and_single_key() {
       big_b.push(&k, &v).unwrap();
       big_expected.push((k, v));
     }
-    let big_raw = big_b.finish();
+    let big_raw = big_b.finish().expect("valid restart layout");
     assert!(big_raw.len() > u16::MAX as usize);
     let big_owned = Block::from_bytes(big_raw.clone().into_boxed_slice()).unwrap();
     let big_ref = BlockRef::from_bytes(&big_raw).unwrap();
@@ -140,13 +140,25 @@ fn scan_state_rejects_bidirectional_count_len_and_interval_mismatch() {
       )
       .unwrap();
   }
-  let big_owned = Block::from_bytes(big_b.finish().into_boxed_slice()).unwrap();
+  let big_owned = Block::from_bytes(
+    big_b
+      .finish()
+      .expect("valid restart layout")
+      .into_boxed_slice(),
+  )
+  .unwrap();
 
   let mut short3_b = BlockBuilder::with_restart_interval(2);
   for (k, v) in [(b"a/1", b"v1"), (b"a/2", b"v2"), (b"b/3", b"v3")] {
     short3_b.push(k, v).unwrap();
   }
-  let short3_owned = Block::from_bytes(short3_b.finish().into_boxed_slice()).unwrap();
+  let short3_owned = Block::from_bytes(
+    short3_b
+      .finish()
+      .expect("valid restart layout")
+      .into_boxed_slice(),
+  )
+  .unwrap();
 
   let mut long3_b = BlockBuilder::with_restart_interval(2);
   for (k, v) in [
@@ -156,7 +168,13 @@ fn scan_state_rejects_bidirectional_count_len_and_interval_mismatch() {
   ] {
     long3_b.push(k, v).unwrap();
   }
-  let long3_owned = Block::from_bytes(long3_b.finish().into_boxed_slice()).unwrap();
+  let long3_owned = Block::from_bytes(
+    long3_b
+      .finish()
+      .expect("valid restart layout")
+      .into_boxed_slice(),
+  )
+  .unwrap();
   assert_eq!(short3_owned.len(), long3_owned.len());
 
   let mut state = ScanState::default();
@@ -207,8 +225,8 @@ fn scan_state_rejects_bidirectional_count_len_and_interval_mismatch() {
     iv2_b.push(k, v).unwrap();
     iv4_b.push(k, v).unwrap();
   }
-  let iv2_raw = iv2_b.finish();
-  let iv4_raw = iv4_b.finish();
+  let iv2_raw = iv2_b.finish().expect("valid restart layout");
+  let iv4_raw = iv4_b.finish().expect("valid restart layout");
   let iv2_data_len = u32::from_le_bytes(
     iv2_raw[iv2_raw.len() - FOOTER_LEN + 12..iv2_raw.len() - FOOTER_LEN + 16]
       .try_into()
@@ -253,7 +271,7 @@ fn all_read_paths_uniformly_reject_restart_overflow_misalignment_and_trailing_by
   over_b.push(&o0_k, &o0_v).unwrap();
   over_b.push(&o1_k, &o1_v).unwrap();
   over_b.push(&o2_k, &o2_v).unwrap();
-  let mut over_raw = over_b.finish();
+  let mut over_raw = over_b.finish().expect("valid restart layout");
   let o_data_len = u32::from_le_bytes(
     over_raw[over_raw.len() - FOOTER_LEN + 12..over_raw.len() - FOOTER_LEN + 16]
       .try_into()
@@ -289,7 +307,7 @@ fn all_read_paths_uniformly_reject_restart_overflow_misalignment_and_trailing_by
   b.push(&e1_k, &e1_v).unwrap();
   b.push(&e2_k, &e2_v).unwrap();
 
-  let mut misalign_raw = b.finish();
+  let mut misalign_raw = b.finish().expect("valid restart layout");
   let e0_len = 3 + e0_k.len() + e0_v.len();
   assert_eq!(misalign_raw[e0_len + 2], 8);
   misalign_raw[e0_len + 2] = 4;
@@ -314,7 +332,7 @@ fn all_read_paths_uniformly_reject_restart_overflow_misalignment_and_trailing_by
   // 3. Single-key block with unconsumed trailing bytes rejected across all 5 read paths.
   let mut single_b = BlockBuilder::with_restart_interval(4);
   single_b.push(b"solo-k", b"abcdef").unwrap();
-  let mut trailing_raw = single_b.finish();
+  let mut trailing_raw = single_b.finish().expect("valid restart layout");
   assert_eq!(trailing_raw[2], 6);
   trailing_raw[2] = 4;
   let trailing_blk = Block::from_bytes(trailing_raw.into_boxed_slice()).unwrap();
@@ -331,7 +349,7 @@ fn all_read_paths_uniformly_reject_restart_overflow_misalignment_and_trailing_by
   r_swallow_b.push(b"grp/00", b"val-00").unwrap();
   r_swallow_b.push(b"grp/01", b"val-01").unwrap();
   r_swallow_b.push(b"grp/02", b"val-02").unwrap();
-  let mut r_swallow_raw = r_swallow_b.finish();
+  let mut r_swallow_raw = r_swallow_b.finish().expect("valid restart layout");
   assert_eq!(r_swallow_raw[2], 6);
   // entry0 header (3B) + "grp/00" (6B) + "val-00" (6B) = 15B; entry1 (10B) ends at 25 == restarts[1].
   // Setting entry0 val_len = 16 gives entry0.next_offset = 3 + 6 + 16 = 25 == restarts[1].
@@ -355,7 +373,7 @@ fn all_read_paths_uniformly_reject_restart_overflow_misalignment_and_trailing_by
   mid_swallow_b.push(b"grp/01", b"val-01").unwrap();
   mid_swallow_b.push(b"grp/02", b"val-02").unwrap();
   mid_swallow_b.push(b"grp/03", b"val-03").unwrap();
-  let mut mid_swallow_raw = mid_swallow_b.finish();
+  let mut mid_swallow_raw = mid_swallow_b.finish().expect("valid restart layout");
   let e0_size = 3 + 6 + 6;
   // entry1 at offset 15: header(3B) + suffix("1", 1B) + val("val-01", 6B) = 10B; entry2 = 10B -> restarts[1]=35.
   // Setting entry1 val_len = 16 gives entry1.next_offset = 15 + 3 + 1 + 16 = 35 == restarts[1].
@@ -386,7 +404,13 @@ fn all_read_paths_uniformly_reject_restart_overflow_misalignment_and_trailing_by
   // Clean start_scan recovers from prior error state.
   let mut ok_b = BlockBuilder::new();
   ok_b.push(b"ok", b"yes").unwrap();
-  let ok_blk = Block::from_bytes(ok_b.finish().into_boxed_slice()).unwrap();
+  let ok_blk = Block::from_bytes(
+    ok_b
+      .finish()
+      .expect("valid restart layout")
+      .into_boxed_slice(),
+  )
+  .unwrap();
   ok_blk.start_scan(&mut st);
   assert_eq!(
     ok_blk.next_from(&mut st).unwrap(),
@@ -401,7 +425,7 @@ fn scan_state_rejects_corrupt_midstream_shared_prefix_and_truncated_span() {
   b.push(b"prefix/key-0001", b"val-01").unwrap();
   b.push(b"prefix/key-0002", b"val-02").unwrap();
   b.push(b"prefix/key-0003", b"val-03").unwrap();
-  let base_raw = b.finish();
+  let base_raw = b.finish().expect("valid restart layout");
   let footer_off = base_raw.len() - FOOTER_LEN;
   let data_len = u32::from_le_bytes(
     base_raw[footer_off + 12..footer_off + 16]

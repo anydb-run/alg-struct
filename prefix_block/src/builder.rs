@@ -143,7 +143,7 @@ impl BlockBuilder {
   }
 
   /// Finalizes the block and appends its wire representation to `out`.
-  pub fn finish_into(self, out: &mut Vec<u8>) {
+  pub fn finish_into(self, out: &mut Vec<u8>) -> Result<(), Error> {
     let (restart_len, flags) = if self.data.len() <= u16::MAX as usize {
       let r_len = self.restart_li.len() * 2;
       out.reserve(self.data.len() + r_len + FOOTER_LEN);
@@ -153,9 +153,9 @@ impl BlockBuilder {
       }
       (r_len, FLAG_U16_RESTARTS)
     } else {
-      let ef = EliasFano::from_sorted_u32(&self.restart_li)
-        .expect("BlockBuilder restart offsets must be non-decreasing");
+      let ef = EliasFano::from_sorted_u32(&self.restart_li).map_err(|_| Error::InvalidLayout)?;
       let ef_len = ef.bytes();
+      u32::try_from(ef_len).map_err(|_| Error::InvalidLayout)?;
       out.reserve(self.data.len() + ef_len + FOOTER_LEN);
       out.extend_from_slice(&self.data);
       ef.encode_to(out);
@@ -169,12 +169,13 @@ impl BlockBuilder {
     out.extend_from_slice(&(self.data.len() as u32).to_le_bytes());
     out.extend_from_slice(&(restart_len as u32).to_le_bytes());
     out.extend_from_slice(&flags.to_le_bytes());
+    Ok(())
   }
 
   /// Finalizes the block into a new byte vector.
-  pub fn finish(self) -> Vec<u8> {
+  pub fn finish(self) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
-    self.finish_into(&mut out);
-    out
+    self.finish_into(&mut out)?;
+    Ok(out)
   }
 }
