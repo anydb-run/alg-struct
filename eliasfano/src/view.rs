@@ -1,5 +1,7 @@
 //! Zero-copy borrowed view and forward iterator over Elias-Fano data.
 
+use core::fmt;
+
 use crate::{
   codec::{
     SELECT_STRIDE, Words, combine, low_mask, lower_get, safe_shr, select_in_word,
@@ -360,8 +362,8 @@ impl Iterator for Iter<'_> {
 
 impl ExactSizeIterator for Iter<'_> {}
 
-impl core::fmt::Debug for EliasFanoRef<'_> {
-  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Debug for EliasFanoRef<'_> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.debug_struct("EliasFanoRef")
       .field("len", &self.len)
       .field("low_bit", &self.low_bit)

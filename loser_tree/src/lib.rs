@@ -9,7 +9,7 @@
 extern crate alloc;
 
 use alloc::{vec, vec::Vec};
-use core::cmp::Ordering;
+use core::{cmp::Ordering, mem};
 
 /// Sentinel index representing an exhausted stream.
 const EMPTY: usize = usize::MAX;
@@ -126,7 +126,7 @@ where
     if winner == EMPTY {
       return None;
     }
-    let old = core::mem::replace(&mut self.item_li[winner], next)?;
+    let old = mem::replace(&mut self.item_li[winner], next)?;
     if self.item_li.len() == 1 {
       self.tree[0] = if self.item_li[0].is_some() { 0 } else { EMPTY };
     } else {

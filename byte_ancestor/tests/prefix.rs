@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, iter};
 
 use byte_ancestor::PrefixIndex;
 
@@ -13,7 +13,7 @@ fn fallback_and_duplicate() {
     index.matching(b"abcd").filter(|&(_, &v)| v != 3).last(),
     Some((2, &2))
   );
-  let empty: PrefixIndex<u8> = core::iter::empty::<(&[u8], u8)>().collect();
+  let empty: PrefixIndex<u8> = iter::empty::<(&[u8], u8)>().collect();
   assert_eq!(empty.matching(b"x").next(), None);
 }
 

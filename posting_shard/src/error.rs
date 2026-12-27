@@ -1,6 +1,6 @@
 //! Error types for posting shard encoding, decoding, and intersection.
 
-use core::fmt;
+use core::{error, fmt};
 
 /// Failure returned while encoding, decoding, intersecting, or constructing a posting shard set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,4 +37,4 @@ impl fmt::Display for ShardErr {
   }
 }
 
-impl core::error::Error for ShardErr {}
+impl error::Error for ShardErr {}

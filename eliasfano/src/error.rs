@@ -1,4 +1,4 @@
-use core::fmt;
+use core::{error, fmt};
 
 /// Errors returned when building or decoding an Elias-Fano sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,4 +28,4 @@ impl fmt::Display for Error {
   }
 }
 
-impl core::error::Error for Error {}
+impl error::Error for Error {}

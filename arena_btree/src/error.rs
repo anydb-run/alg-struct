@@ -1,4 +1,4 @@
-use core::fmt;
+use core::{error, fmt};
 
 /// Errors returned when inserting into an [`crate::ArenaBTree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,4 +19,4 @@ impl fmt::Display for ArenaErr {
   }
 }
 
-impl core::error::Error for ArenaErr {}
+impl error::Error for ArenaErr {}

@@ -1,4 +1,4 @@
-use core::fmt;
+use core::{error, fmt};
 
 /// Errors returned when a flat hash table exceeds its 32-bit index capacity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,4 +18,4 @@ impl fmt::Display for Error {
   }
 }
 
-impl core::error::Error for Error {}
+impl error::Error for Error {}

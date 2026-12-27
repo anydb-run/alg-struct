@@ -2,7 +2,7 @@
 
 use fearless_simd::{Level, Simd, SimdBase, dispatch, u32x8, u64x4};
 
-use crate::view::EliasFanoRef;
+use crate::{codec::lower_get, view::EliasFanoRef};
 
 pub(crate) const ENCODE_BATCH: usize = 64;
 
@@ -265,7 +265,7 @@ fn get_batch_impl<S: Simd>(
       if idx < view.len {
         let pos = view.select1(idx);
         hi_arr[k] = (pos - idx) as u64;
-        lo_arr[k] = crate::codec::lower_get(view.lower, idx, view.low_bit);
+        lo_arr[k] = lower_get(view.lower, idx, view.low_bit);
         valid[k] = true;
       }
     }

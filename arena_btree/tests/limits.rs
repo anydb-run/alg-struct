@@ -1,3 +1,5 @@
+use core::error::Error;
+
 use arena_btree::{ArenaBTree, ArenaErr};
 
 #[test]
@@ -11,7 +13,7 @@ fn error_traits_display_and_clone_debug() {
     "slice length exceeds arena entry limit"
   );
 
-  let err_ref: &dyn core::error::Error = &ArenaErr::OffsetOverflow;
+  let err_ref: &dyn Error = &ArenaErr::OffsetOverflow;
   assert!(err_ref.source().is_none());
 
   let mut tree = ArenaBTree::new();

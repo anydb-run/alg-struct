@@ -27,8 +27,8 @@ fn main() {
 
   let mut cursor = block.seek(b"tenant/acme/bucket/assets/2026/12/22/object-0060");
   while cursor.valid() {
-    let k = core::str::from_utf8(cursor.key().unwrap_or(&[])).unwrap_or("");
-    let v = core::str::from_utf8(cursor.val().unwrap_or(&[])).unwrap_or("");
+    let k = str::from_utf8(cursor.key().unwrap_or(&[])).unwrap_or("");
+    let v = str::from_utf8(cursor.val().unwrap_or(&[])).unwrap_or("");
     println!("{k} => {v}");
     cursor.advance();
   }

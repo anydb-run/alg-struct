@@ -1,4 +1,4 @@
-use core::fmt;
+use core::{error, fmt};
 
 /// Errors returned by vector distance and quantization operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,4 +23,4 @@ impl fmt::Display for Error {
   }
 }
 
-impl core::error::Error for Error {}
+impl error::Error for Error {}

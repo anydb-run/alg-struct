@@ -1,5 +1,7 @@
 //! Zero-copy borrowed view over an owned `PtrMph` or serialized wire bytes.
 
+use core::fmt;
+
 use eliasfano::EliasFanoRef;
 use ihash::hash64;
 
@@ -110,8 +112,8 @@ impl<'a> PtrMphRef<'a> {
   }
 }
 
-impl core::fmt::Debug for PtrMphRef<'_> {
-  fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+impl fmt::Debug for PtrMphRef<'_> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.debug_struct("PtrMphRef")
       .field("len", &self.len)
       .field("slot_count", &self.slot_count)
