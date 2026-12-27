@@ -5,7 +5,7 @@ use core::fmt;
 /// Failure returned while encoding, decoding, intersecting, or constructing a posting shard set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShardErr {
-  /// Encoded header, payload, or trailing bytes do not match the wire format.
+  /// A shard identifier or encoded payload violates the posting format.
   Corrupt(&'static str),
 
   /// Shard header carries a codec tag not supported by this build.

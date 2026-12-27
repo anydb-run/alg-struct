@@ -1,4 +1,7 @@
-use std::error::Error;
+use std::{
+  error::Error,
+  panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use eliasfano::{EliasFano, EliasFanoRef};
 use posting_shard::{
@@ -541,4 +544,87 @@ fn sharded_doc_set_operations_invariants_and_universe_budget() -> Result<(), Sha
   wide.insert(high_id);
   assert_eq!(wide.iter().collect::<Vec<_>>(), vec![0, high_id]);
   Ok(())
+}
+
+#[test]
+fn shard_ids_fit_the_document_width() -> Result<(), ShardErr> {
+  fn check<const BITS: u32>() -> Result<(), ShardErr> {
+    let mut set = ShardedDocSet::<BITS>::new();
+    let last = u64::MAX >> BITS;
+    let offset = ShardedDocSet::<BITS>::MAX_OFFSET as u32;
+    set.insert(0);
+    set.union_chunk(last, RoaringBitmap::from_iter([offset]))?;
+    assert!(set.contains(u64::MAX));
+    assert!(set.remove(u64::MAX));
+    set.update_chunk(last, |bm| {
+      bm.insert(offset);
+    })?;
+    let before = set.clone();
+    for invalid in [last + 1, u64::MAX] {
+      assert!(matches!(
+        set.union_chunk(invalid, RoaringBitmap::from_iter([0])),
+        Err(ShardErr::Corrupt(_))
+      ));
+      let mut called = false;
+      assert!(matches!(
+        set.update_chunk(invalid, |_| called = true),
+        Err(ShardErr::Corrupt(_))
+      ));
+      assert!(!called);
+      assert_eq!(set, before);
+    }
+    assert_eq!(set.iter().collect::<Vec<_>>(), [0, u64::MAX]);
+    assert!(set.iter().all(|doc| set.contains(doc)));
+    assert_eq!(set.len(), 2);
+    assert_eq!(set.chunk_cnt(), 2);
+    Ok(())
+  }
+  check::<1>()?;
+  check::<16>()?;
+  check::<32>()
+}
+
+#[test]
+fn unwinding_chunk_callbacks_preserve_valid_offsets_and_prune_empty_shards() {
+  for all in [false, true] {
+    for clear in [false, true] {
+      let mut set = ShardedDocSet::<16>::new();
+      let mid = 1 << 16;
+      let tail = 2 << 16;
+      set.insert(0);
+      set.insert(mid + 7);
+      set.insert(tail);
+      let mutate = |bm: &mut RoaringBitmap| {
+        if clear {
+          bm.clear();
+        } else {
+          bm.insert(1 << 16);
+        }
+        panic!("injected shard update failure");
+      };
+      let result = catch_unwind(AssertUnwindSafe(|| {
+        if all {
+          set.update_chunks(|chunk, bm| {
+            if chunk == 1 {
+              mutate(bm);
+            }
+          })
+        } else {
+          set.update_chunk(1, mutate)
+        }
+      }));
+      assert!(result.is_err());
+      let expected = if clear {
+        vec![0, tail]
+      } else {
+        vec![0, mid + 7, tail]
+      };
+      assert_eq!(set.iter().collect::<Vec<_>>(), expected);
+      assert_eq!(set.chunk_cnt(), expected.len());
+      assert_eq!(set.len() as usize, expected.len());
+      assert_eq!(set.contains_chunk(1), !clear);
+      assert!(set.remove(tail));
+      assert!(!set.contains(tail));
+    }
+  }
 }

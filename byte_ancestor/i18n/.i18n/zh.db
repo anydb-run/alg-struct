@@ -24,3 +24,1056 @@ MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
 j9puHgaNvpb1sY_XsgqlVw ```
 2Rex2ZNTdpDxsxA02dPeFQ `matching` returns prefix byte lengths and value references from shortest to longest. Routing first filters out invalidated entries, then selects the last one. Subscriptions retain all matches. An empty prefix matches any key; duplicate prefixes take the last value; and multiple subscribers sharing the same prefix must be grouped first.
 9xEH8t3d9rtA5EU-zLL3aQ On construction, entries are stably sorted by byte, then grouped by common prefix. A query that hits a single-branch node or one covering all first bytes resolves directly; other nodes use binary search followed by full-label comparison. Branch count is bounded by the single-byte value range, and lookup time grows linearly with query key length. Updates require rebuilding the snapshot, and during the transition, memory must be reserved for the old index, new index, and build buffer simultaneously.
+@README.md/nn/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Byteprefiks-indeks
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` bygger uendringbare snapshott for lesetunge og skrivelette rutetabellar og abonnementstabellar. Han legg nabogreiner i samanhengande noderom og lagrar felles stiar berre ein gong. Oppsøkje matchar langs éin sti, allokjer ikkje minne og er uavhengig av teiknkoding.
+mam74TXYfvXwZ8xNmyZa9A # Bruk
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` gjev byte-talet og referansen til verdi for prefiksa frå kortaste til lengste. Rutetabellen filtrar først bort ugjeldande postar og tek så den siste. Abonnementet held på alle treff. Eit tomt prefiks passar med alle nøklar, ved dublett-prefiksk tek ein den siste verdien, og fleire abonnentar med same prefiks må først grupperast.
+9xEH8t3d9rtA5EU-zLL3aQ Ved oppbygging sorterer ein stabilt etter byte og grupperer deretter etter felles prefiks. Oppsøkje ligg rett til når ho møter nodar med éin grein eller som dekkjer alle fyrste-byte-verdiane; andre nodar brukar binærsøking og samanliknar så heile merkeordet. Talet på greiner er avgrensa av verdibreiða for éin byte, og tida aukar lineært med nøkkellengda. Oppdatering krev at snapshottet blir bygd på nytt, og under skiftet må minnet reserverast for både gammal og ny indeks samt byggebufferen samtidig.
+@README.md/mn/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Байтын префикс индекс
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` нь унших олон, бичих цөөн routing ба subscription хүснэгтэд өөрчлөгдөхгүй (immutable) snapshot бүрдүүлдэг. Зэрэгцэх branch-үүдийг дараалсан node интервалд байрлуулж, нийтлэл замыг зөвхөн нэг хувиар хадгална. Хайлт нэг замаар дараалж тохирох ба санах ой тавьдаггүй, тэмдэгтийн кодлолтоос үл хамаарна.
+mam74TXYfvXwZ8xNmyZa9A # Хэрэглээ
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` нь богиноос урт руу prefix-ийн байтын тоо болон утгын reference-ийг гаргана. Routing нь эхлээд хүчингүй бичлэгийг шүүж, дараа нь сүүлийн бичлэгийг авна. Subscription нь бүх тохиролцоог хадгална. Хоосон prefix аливаа key-тэй тохирох ба давхардсан prefix-ийн хувьд сүүлийн утгыг авна. Нэг prefix-тэй олон subscriber-ийг эхлээд бүлэглэх шаардлагатай.
+9xEH8t3d9rtA5EU-zLL3aQ Бүрдүүлэх үед байтаар тогтвортой эрэмбэлж, дараа нь нийтлэл prefix-ээр бүлэглэнэ. Хайлт нэг branch эсвэл бүх эхний байтыг хамраж буй node-тэй мэтэд шууд байршуулна, бусад node-д хуваарилсан хайлт хийж, дараа нь бүтэн label-ийг харьцуулна. Branch-ийн тоо нэг байтын утгын хязгаараар хязгаарлагдана, зайлгах хугацаа хайлтын key-ийн уртаас шугаман өснө. Шинэчлэх үед snapshot-ыг дахин бүрдүүлэх шаардлагатай бөгөөд солгох үед хуучин ба шинэ индекс, бүрдүүлэх buffer-д нэг дор санах ой захиалах ёстой.
+@README.md/tg/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Индекси префикси байтӣ
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` барои ҷадвалҳои роутинг ва обуна, ки хондан дар онҳо беш аз навиштан аст, сурхати бе тағйир месозад. Шахабҳои ҳамсоя дар фосилаҳои пайдарпайи нодаҳо ҷойгир мешаванд ва роҳи умумӣ танҳо як маротиба нигоҳ дошта мешавад. Пурсиш аз роҳи ягона мувофиқат мекунад, ҳофизаро тақсим намекунад ва ба кодгузини алифбо вобаста нест.
+mam74TXYfvXwZ8xNmyZa9A # Корбарӣ
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` шумораи байтҳои префикс ва ишора ба қиматҳоро аз кӯтоҳ ба дароз бармегардонад. Роутинг аввал элементҳои ғайрифоидаро филтр карда, баъд охирин элементро мегирад. Обуна ҳамаи мувофиқатҳоро нигоҳ медорад. Префикси холӣ ба ҳар калиди мусанниф мувофиқ аст, префикси такроршуда охирин қиматро мегирад ва чанд обунаи ҳампрефиксӣ бояд аввал гурӯҳбандӣ шаванд.
+9xEH8t3d9rtA5EU-zLL3aQ Дар сохтан ҷадвал бо байтҳо тартибдиҳии устувор анҷом дода шуда, баъдан бо префикси умумӣ гурӯҳбандӣ мегардад. Пурсиш дар нодаи якшихаба ё нодаи ҳамаи байтҳои аввалинро фаро гирифта, ҷойгиркунии рост мекунад; нодаҳои дигар бо ҷустуҷӯи двоичӣ истифода мешаванд, баъдан сатҳи пурраи лоиҳа муқоиса мегардад. Шумораи шахабҳо бо диапазони қимати як байт маҳдуд буда, сарфи вақт бо дарозии калиди пурсиш хаттӣ афзоиш меёбад. Тағйирот таҷдиди сурхатро талаб мекунад ва дар давоми гузашт бояд барои индекси куҳна ва нав ва барои буфери сохтан ҳамзамон ҳофиза ҷудо кардан лозим аст.
+@README.md/ckb/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # ئیندیکسی پێشکۆتی بایتیی
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` وێنەی بێ گۆڕین بۆ تابلۆی ڕوتینگ و تابلۆی پەیوەندیی ڕووماڵی خوێندنەوەی زۆر و نووسینی کەم دروست دەکات. شاخە ژیابەشەکان لە بەشە بەردەوامەکانی نۆددا ڕادەخات، و ڕێچکەی هاوبەش تەنها یەک جار پاشەکەوت دەکرێت. گەڕان لەسەر یەک ڕێچکە ئەنجام دەدرێت، بەبێ نوێدانی نەخۆش و بەبێ سەرنجدانی بۆ کۆدی هێڵ.
+mam74TXYfvXwZ8xNmyZa9A # بەکارهێنان
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ژمارەی بایتی پێشکۆت و سەرنوشتی قیممەکان، بە ڕیزەی درێژی پێشکۆت لە کورتەوە بۆ درێژ، دەگەڕێنێتەوە. ڕوتینگ سەرەتا توخمە بێکارییەکان لە دەور دەخات، پاشان قۆناغی دوایین دەگرێت. پەیوەندی هەموو ڕەوانەکان دەپارێزێت. پێشکۆتیی بەتاڵ هەموو ڕووماڵێک ڕەوانە دەبێت، پێشکۆتی دواجار قیممی دوایین دەگرێت، و پەیوەندیکارییەکانی پێشکۆتیی تێکەڵاو پێشتر دەکرێنەوە.
+9xEH8t3d9rtA5EU-zLL3aQ لە کاتی دروستکردندا، ڕیزۆری سەلێم بەپێی بایت ئەنجام دەدرێت، پاشان بەپێی پێشکۆتی هاوبەش گروپ دەکرێت. گەڕان ئەوکات دەستدرەنگ ڕادەگرێت کاتێک نۆدێکی شاخێکی تاک یان نۆدێکی کە هەموو بایتە سەرەتاییەکان دەگرێت دەکات؛ نۆدەکانی تر ڕەوانە بۆ گەڕانی دوورگەیی دەبن و پاشان نیشانەی تەواو بەریت دەکرێت. ژمارەی شاخەکان بە بەرگرییەکی قێمەکانی بایتێکی تاک سنووردارە، و کاتی بەکارهێنان بە شێوەی خەتیی بە درێژی ڕووماڵی گەڕان زیاد دەبێت. نوێکردنەوە پێویستی بە دروستکردنەوەی وێنەیە، و لە کاتی گۆڕیندا دەبێت نەخۆش بۆ ئیندیکسی کۆن و نوێ و تۆقەی دروستکردن لە یەک کاتدا ڕزگار بکرێت.
+@README.md/eo/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indekso de bajtaj prefiksoj
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` konstruas nemuteblajn momentbildojn por ruto- kaj abonotabeloj, kiujn oni ofte legas sed malofte skribas. Ĝi metas apudajn branĉojn en sinsekvajn nodintervalojn kaj konservas nur unu kopion de la komuna vojo. Serĉado kongruas laŭ unu vojo, sen memoralokigo kaj sen depende de znakokodo.
+mam74TXYfvXwZ8xNmyZa9A # Uzo
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` redonas de la plej mallonga al la plej longa la nombron de bajtoj de la prefikso kaj referencon al la valoro. La ruto unue filtras nevalidajn enirojn, poste prenas la lastan. La abonaro konservas ĉiujn kongruojn. Malplena prefikso kongruas kun ajna ŝlosilo; ĉe ripetaj prefiksoj oni prenas la lastan valoron, kaj pluraj abonoj kun sama prefikso devas esti unue grupigitaj.
+9xEH8t3d9rtA5EU-zLL3aQ Dum konstruado la elementoj estas stabile ordigitaj laŭ bajtoj, poste grupigitaj laŭ komuna prefikso. Serĉado rekte lokalizas la celon, kiam ĝi renkontas unubranĉan nodon aŭ nodon kovrantan ĉiujn komencajn bajtojn; ĉe aliaj nodoj ĝi uzas binaran serĉadon kaj poste komparas la tutan etikedon. La nombro de branĉoj estas limigita de la valorintervalo de unu bajto, kaj la tempokosto kreskas lineare kun la longo de la serĉata ŝlosilo. Ĝisdatigo postulas rekonstrui la momentbildon; dum la ŝanĝo neceszas samtempe rezervi memoron por la nova kaj malnova indekso kaj por la konstru-bufro.
+@README.md/et/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Baitsiprefiksideks
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` loob muutmatused pildid lugemisel intensiivsete ja kirjutamisel aeglaste suunamis- ning tellimustabelite jaoks. Naabrhaarangud paigutatakse järjestikustesse sõlmevahemikesse, jagatud tee salvestatakse ainult üks kord. Päring järgib ühte teed, ei eralda mälu ega sõltu tähemärgi kodeeringust.
+mam74TXYfvXwZ8xNmyZa9A # Kasutus
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` naasub lühemast pikemale prefiksite baitside arvude ja väärtuste viidete. Suunamisel filtreeritakse esmalt kehtetuks jäänud kirjed, seejärel võetakse viimane. Tellimus hoiab kõik sobivad. Tühine prefiks sobib suvalise võtmega, korduv prefiks kasutab viimast väärtust, sama prefikuga mitu tellijat tuleb esmalt grupeerida.
+9xEH8t3d9rtA5EU-zLL3aQ Ehitamisel sorteeritakse stabiilselt baitside järgi, seejärel jagatakse ühiste prefiksite järgi rühmadeks. Päring paigutab otse, kui kohtab ühehaarangulist või kõiki esimesi baitsid kaetavat sõlme; muudel sõlmedel kasutatakse binaarset otsingut, seejärel võrreldakse tervet silti. Haru arvu piirab ühe baitsi väärtuste ulatus, tööaeg kasvab päringu võtme pikkusega lineaarselt. Uuendamiseks tuleb pilt uuesti luua; vahetuse ajal tuleb vana ja uue indeksi ning ehitamispuhvri jaoks samaaegselt mälu varuda.
+@README.md/cy/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Cyfeiriadur Rhagosodiad Byt
+nHHg8bvCfHvDSF7v0la3oA Mae `PrefixIndex` yn adeiladu lluniau anaddasadwy ar gyfer tablau rhuthro a thablau talysen sy'n darllen mwy na ddeilleisio. Mae'n gosod cangen gyfagos mewn cyfannau nod cysynol, ac yn cadw llwybrau cyffredin unwaith yn unig. Mae chwiliadau yn cyfateb ar hyd llwybr unig, heb yswirio cof, ac yn annibynnol ar godiad nodyn.
+mam74TXYfvXwZ8xNmyZa9A # Defnydd
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ Mae `matching` yn dychwelyd nifer bytiau rhagosodiad o'r byr i'r hir a chyfeirnod at y gwerth. Mae rhuthro'n hidlo eitemau annilys o'r cyntaf, yna'n cymryd yr eitem olaf. Mae talysen yn cadw pob cyferiad. Mae rhagosodiad gwag yn cyfateb unrhyw allwedd, mae rhagosodiadau atebol yn cymryd y gwerth olaf, a rhaid grwpedio mwy nag un manylyn o dan yr un rhagosodiad cyn defnydd.
+9xEH8t3d9rtA5EU-zLL3aQ Ar adeiladu, trefnir yn sefydlog yn ôl bytiau, yna grwpiair yn ôl rhagosodiad cyffredin. Pan fydd chwiliad yn cyrraedd nod sydd â un cangen neu'n gorchyfannu pob byt cyntaf, mae'n cael ei leoli'n uniongyrchol; defnyddir chwiliad dwyranol ar noding eraill, yna cymharir y label cyfan. Mae nifer y cangen yn cael ei gyfyngu gan ystod gwerthoedd un byt, ac mae amser yn cynyddu'n llinol gydag hyd allwedd chwiliad. Rhaid adadeiladu llun ar ddiweddaru, ac ar y trawsnewidiad rhaid gadael gofod i'r gyfeiriadur hen a'r newydd a'r bŵffer adeiladu ar yr un adeg.
+@README.md/lv/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Bītu prefiksa indekss
+nHHg8bvCfHvDSF7v0la3oA `matching` atgriež prefiksa bītu skaitu un vērtības norādes no īsākā uz garāko. Maršrutēšana vispirms izfiltrē neaktuālos ierakstus, pēc tam ņem pēdējo pozīciju. Abonēšana saglabā visus sakritības. Tukšais prefikss sakrīt ar jebkuru atslēgu; atkārtojoties prefiksam tiek ņemta pēdējā vērtība; vairāki abonenti ar vienu un to pašu prefiksu vispirms jāapkopojos grupās.
+mam74TXYfvXwZ8xNmyZa9A # Lietošana
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` atgriež prefiksa bītu skaitu un norādes uz vērtībām no īsākā uz garāko. Maršrutēšana vispirms izfiltrē neaktuālos ierakstus, pēc tam ņem pēdējo vienumu. Abonēšana saglabā visas sakritības. Tukšais prefikss sakrīt ar jebkuru atslēgu; atkārtojoties prefiksam tiek ņemta pēdējā vērtība; vairākiem abonentiem ar vienu un to pašu prefiksu vispirms jāveic grupēšana.
+9xEH8t3d9rtA5EU-zLL3aQ Veidošanas laikā tiek veikta stabila kārtošana pēc bītiem, pēc tam grupēšana pēc kopīga prefiksa. Vaicājums, sastopot vienzaru mezglu vai mezglu, kas aptver visas iespējamās pirmo bītu vērtības, tieši to nosaka; pārējos mezglos tiek izmantota binārā meklēšana, pēc tam salīdzināta visa etiķete. Zaru skaits ir ierobežots ar viena bīta vērtību diapazonu, un izpildes laiks lineāri pieaug atbilstoši meklējamās atslēgas garumam. Atjauninājums prasa mirkļa stāvokļa pārekonstruēšanu; pārslēgšanas laikā atmiņa vienlaikus jārezervē gan vecajam, gan jaunajam indeksam, gan veidošanas buferim.
+@README.md/sl/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Predponni indeks po bajtih
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` zgradi nespremenljive posnetke za tabele usmerjanja in naročil, kjer so branja pogostejša od zapisovanj. Sosednje veje postavi v zvezne razpoke vozlišč, skupne poti pa shrani le enkrat. Ujemanje poizvedbe se izvede po eni sami poti, brez dodelitve spomnika in neodvisno od znakovnega kodiranja.
+mam74TXYfvXwZ8xNmyZa9A # Uporaba
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` vrne število bajtov predpone in referenco na vrednost, od krajših proti daljšim. Usmerjanje najprej filtrira neveljavne vnose, nato pa vzame zadnjo postavko. Naročila ohranijo vsa ujemanja. Prazna predpona se ujame s poljubnim ključem, ponovljene predpone vzamejo zadnjo vrednost, več naročnikov z isto predpono pa je treba najprej združiti v skupine.
+9xEH8t3d9rtA5EU-zLL3aQ Med gradnjo se najprej stabilno razvrsti po bajtih, nato pa po skupnih predponah združi v skupine. Poizvedba, ki naleti na vozlišče z eno samo vejo ali na vozlišče, ki pokriva vse možne začetne baje, se takoj usmeri; za ostala vozlišča se uporabi binarno iskanje, nato pa se primerja celotna oznaka. Število vej je omejeno z obsegom vrednosti enojnega bajta, čas izvajanja pa linearno narašča s dolžino iskalnega ključa. Posodobitev zahteva ponovno gradnjo posnetka, med preklapljanjem pa je treba hkrati pridržati spomnik za star in nov indeks ter medpomnilnik za gradnjo.
+@README.md/gl/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # `# Índice de prefixos de bytes`
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` constrúe instantáneas inmutables para táboas de roteo e de subscrición con predominio de lectura sobre escritura. Coloca as ramas adxacentes en intervalos contiguos de nós e garda o camiño común só unha vez. A consulta segue un camiño para emparellar, sen asignar memoria nin depender da codificación de caracteres.
+mam74TXYfvXwZ8xNmyZa9A # `# Uso`
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` devolve, de máis curtos a máis longos, o número de bytes do prefixo e a referencia ao valor. O roteo descarta primeiro as entradas caducadas e despois toma o último elemento. A subscrición conserva todas as coincidencias. Un prefixo baleiro coincide con calquera chave; un prefixo repetido toma o último valor; varios suscritores co mesmo prefixo deben agruparse antes.
+9xEH8t3d9rtA5EU-zLL3aQ Na construción, ordéñase estabemente por bytes e despois agrúpase polo prefixo común. A consulta, ao atopar un nó con so unha rama ou que cubre todos os primeiros bytes, localízase directamente; nos demais emprégase busca binaria e compárase a etiqueta completa. O número de ramas está limitado polo conxunto de valores dun byte, e o tempo de execución crece de forma lineal coa lonxitude da chave de consulta. Actualizar require reconstruír a instantánea, e durante a transición deben reservarse memoria simultaneamente para o índice antigo, o novo e o búfer de construción.
+@README.md/sq/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indeksi i parafikseve të byte-ave
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ndërton pamje të pandryshueshme për tabelat e rrugëzimit dhe të abonimeve, ku leximet mbizotërojnë mbi shkrimet. Ai vendos degët fqinje në intervale të vazhdueshme nyjesh dhe ruajt vetëm një kopje të rrugës së përbashkët. Kërkimi përputhet përgjatë një rruge të vetme, pa alokuar memorie dhe pa u mbështetur në kodimin e karaktereve.
+mam74TXYfvXwZ8xNmyZa9A # Përdorimi
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` kthen, nga më i shkurtri te më i gjati, numrin e byte-ave të parafiksit dhe referencën e vlerës. Rrugëzimi i filtron fillimisht hyrjet e pavlefshme dhe më pas merr elementin e fundit. Abonimet i ruajnë të gjitha përputhjet. Një parafiks bosh përputhet me çdo çelës; kur parafikset përsëriten, merret vlera e fundit, ndërsa abonentët e shumtë me të njëjtin parafiks duhet të grupohen paraprakisht.
+9xEH8t3d9rtA5EU-zLL3aQ Gjatë ndërtimit, elementet renditen në mënyrë të qëndrueshme sipas byte-ave dhe më pas grupohen sipas parafikseve të përbashkëta. Kur kërkimi has një nyje me vetëm një degë ose një nyje që mbulon të gjitha byte-t e fillimit, lokalizon drejtpërdrejt; në nyjet e tjera përdoret kërkimi binar dhe më pas krahasohet e gjithë etiketa. Numri i degëve kufizohet nga diapazoni i vlerave të një byte-u, ndërsa koha e nevojitje rritet linearisht me gjatësinë e çelësit të kërkimit. Përditësimet kërkojnë rindërtimin e pamjes; gjatë kalimit duhet të rezervohet memorie njëkohësisht për indeksin e vjetër, atë të ri dhe tamponin e ndërtimit.
+@README.md/mk/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Индекс на бајтовски префикси
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` создава непроменлив снимок за рутната табела и табелата за претплати, каде читањата надминуваат пишувањата. Ги поставува соседните гранки во непрекинати интервали на јазли, а заедничките патеки ги чува само еднаш. Пребарувањето се врши по една патека, без доделување меморија и без зависност од кодирањето на знаците.
+mam74TXYfvXwZ8xNmyZa9A # Употреба
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ги враќа должините на префиксот во бајтови и референците кон вредностите, од најкраток кон најдолг. Рутата прво ги филтрира неважечките ставки, а потоа ја зема последната. Претплатите ги чуваат сите совпаѓања. Празниот префикс се совпаѓа со кој било клуч, кај повторувачки префикси се зема последната вредност, а повеќе претплатници со ист префикс мора прво да се групираат.
+9xEH8t3d9rtA5EU-zLL3aQ При изградбата се сортира стабилно по бајтови, а потоа се групира по заеднички префикси. При пребарување, јазлите со една гранка или оние што ги покриваат сите почетни бајтови се лоцираат директно; кај другите јазли се користи двојно пребарување, по што се споредува целата ознака. Бројот на гранки е ограничен со опсегот на вредности на еден бајт, а времето расте линеарно со должината на клучот. Ажурирањето бара повторно изградба на снимокот, а за време на преминот треба да се резервира меморија и за стариот и за новиот индекс и за баферот за изградба.
+@README.md/ky/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Байт префикстеринин индекси
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` көп окулуш, аз жазылуу режиминде иштеген маршрут жана жазылуу таблицалары үчүн өзгөртүлбөс моменттик сүрөттү түзөт. Ал коңшу бутактарды катарынан жайгашкан түйүн аралыктарына жайгаштырып, жалпы жолдорду бир гана жолу сактайт. Издөө бир жол боюнча дал келтирүү аркылуу жүргүзүлөт, эч кандай эстутум бөлүнбөйт жана символдордун коддошуна көз каранды болбойт.
+mam74TXYfvXwZ8xNmyZa9A # Колдонуу
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` кыскадан узунга карай префикстин байт санын жана маанинин шилтемесин кайтарат. Маршруттар адегенде жараксыз киргизүүлөрдү чыгарып, андан соң акыркы элементти алат. Жазылуулар болсо дал келгендердин баарын сактайт. Бош префикс каалаган ачкычка дал келет, кайталанган префикстерде акыркы маани алынат, ал эми бир префикске ээ болгон бир нече жазылуучуларды адегенде топторго бөлүү зарыл.
+9xEH8t3d9rtA5EU-zLL3aQ Курулуш учурунда алгач байттар боюнча туруктуу ирет менен тизилет, андан соң жалпы префикстер боюнча топторго бөлүнөт. Издөө бир бутактуу түйүнгө же башкы байттардын баарын камтыган түйүнгө туш болсо, түз эле керектүү жерин таап алат; башка түйүндөрдө экиге бөлүп издөө ыкмасы колдонулуп, андан соң белгилердин бүтүн сегменти салыштырылат. Бутактардын саны бир байттын ала турган маанилеринин чегине көз каранды, ал эми издөө убактысы изделүүчү ачкычтын узундугуна жараша сызыктуу түрдө өсөт. Жаңыртуу моменттик сүрөттү кайрадан курууну талап кылат; алмаштыруу учурунда жаңы жана эски индекстерди, ошондой эле курулуш буферин камсыз кылуу үчүн эстутумду алдын ала бөлүү зарыл.
+@README.md/tt/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Байт префикс индексы
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` укыру еш, язызу сирәк булган маршрут жәәмләте һәм подписка жәәмләте өчен үзгәрмәс тасвир төзи. Ул якын тарауларны даүемле төен аралыгына урнаштыра, уртак юлны бер тапкыр гына саклый. Soraw бер юл буйлап туры китерә, тизлек бүлми, тамга кодлавыннан тәвәрәк түгел.
+mam74TXYfvXwZ8xNmyZa9A # Куллану
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` кыскадан озын тәртип белән префиксларның байт санын һәм кыйммәтләргә сылтамаларны кайтара. Маршрут иң элек гамәлдә түгел булган элементларны сүзәргә, аннары соңгысын ала. Подписка барлык туры килүчеләрне саклый. Буш префикс теләсә кайсы ачкыч белән туры килә, кабатланган префикс өчен соңгы кыйммәт алына, бер префикска берничә язучы алдан сүзләргә бүлергә тиеш.
+9xEH8t3d9rtA5EU-zLL3aQ Төзәндә байтлар буенча тотрыклы сортлау, аннары уртак префикс буенча сүзләргә бүлү. Soraw бер тараулы яки баш байтларның барлыгыны каплый торган төен белән очрашканда турыдан-туры урнаштыра, башка төеннәр өчен ике табыл, аннары бөтен тамга чылбырын чагыштыра. Тарау саны бер байт кыйммәт аралыгы белән чикләнгән, вакыт soraw ачкычы озынлыгы белән сызыклы арта. Яңарту өчен тасвирне яңадан төзергә кирәк, алмашу вакытында яңа һәм иске индексларга һәм төзелеш буферына бер үк вакытта тизлек бүләргә кирәк.
+@README.md/az/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Bayt prefiks indeksi
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` oxumaya üstünlük verilən yönləndirmə və abunəlik cədvəlləri üçün dəyişməz snapşotlar qurur. Qonşu budaqları ardıcıl düyün intervalında saxlayır, ümumi yol yalnız bir nüsxə ilə qorunur. Sorğu tək bir yol boyunca uyğunlaşdırılır, xatirə ayrılmır, simvol kodlamasından asılı deyil.
+mam74TXYfvXwZ8xNmyZa9A # İstifadə
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` qısadana uzuna doğru prefiks bayt saylarını və qiymət istinadlarını qaytarır. Yönləndirmə əvvəl qeyri-fəaliyyətə keçmiş qeydləri süzgəcdən keçirir, sonra son elementi götürür. Abunəlik bütün uyğunluqları saxlayır. Boş prefiks istənilən açara uyğun gəlir, təkrarlanan prefiksdə son qiymət götürülür, eyni prefiksdə bir neçə abunəçi əvvəlcə qruplaşdırılmalıdır.
+9xEH8t3d9rtA5EU-zLL3aQ Qurulma zamanı baytlara görə stabil sıralama aparılır, sonra ümumi prefiksə görə qruplaşdırılır. Sorğu tək budaqlı və ya bütün baş baytları əhatə edən düyünə çatdıqda birbaşa mövqe təyin olunur, digər düyünlərdə isə ikilik axtarış tətbiq olunur, sonra tam etiket müqayisə edilir. Budaq sayı tək baytın qiymət diapazonu ilə məhdudlaşdırılır, müddət sorğu açarının uzunluğu ilə xətti artır. Yeniləmə snapşotun yenidən qurulmasını tələb edir, keçid dövründə köhnə və yeni indekslər və qurulma buferi üçün xatirə eyni anda ayrılmalıdır.
+@README.md/is/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Bítasíu-vísir
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` býr til augnabliksmyndir fyrir leiðslutöflur og áskráratöflur þar sem lest er miklu meiri en ritun. Nágrannagreinar liggja á samfelldum hnútaslötum og algengar leiðir eru geymdar aðeins í einu skipti. Leit fer eftir einni leið án minnisúthluta og án háðrar táknsetningar.
+mam74TXYfvXwZ8xNmyZa9A # Notkun
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` skilar fjölda bíta í forsíunum og vísun í gildið, raðað frá stystri að lengstu. Leiðsla eykur fyrst ógildum gögnum og tekur þá seinnasta lið. Áskrárnir halda öllum niðurstöðum. Tóm forsíu passar við hvern lykil, endurtekin forsíu tekur síðasta gildið, og fleiri en ein áskrifandi með sömu forsíu verða fyrst flokkaðir.
+9xEH8t3d9rtA5EU-zLL3aQ Við uppbyggingu er stöðug röðun eftir bítum og svo flokking eftir algengri forsíu. Þegar leit kemur yfir hnút með einni grein eða sem nær yfir alla mögulega fyrstu bíta, er bein staðsetning. Fyrir aðra hnúta er tvíleitaferli notað og síðan borið saman allan merkingshluta. Fjölda greina er takmarkað af gildasviði eints bíta, og tími vex lineært með lengd leitarlykil. Endurgerð augnabliksmyndar er nauðsynleg við uppfærslur, og við skipti þarf að geysa minni fyrir gömlan og nýjan vís og uppbyggingarbúff samtímis.
+@README.md/ku/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indeksa pêşgirên byteyan
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ji bo tabloyên rêçêkirinê û aboneyiyê yên ku xwendin zêde û nivîsandina wan kêm e, snapshotek neguherbar ava dike. Ew şaxên cîran di navberên girêdanên li pey hev de dihewîne û rêya hevpar tenê carekê diparêze. Lêgerîn li ser rêyekê lihevhatinê dike, bîranîn veqetandine nake û bi kodkirina karakteran ve girêdayî nîne.
+mam74TXYfvXwZ8xNmyZa9A # Awayê bikaranînê
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ji kurt ber bi dirêj ve hejmara byteyên pêşgirê û referansa nirxê vedigere. Rêçêkirin pêşî hêmanên bê-bandor filtre dike, paşê hêmana dawî digire. Aboneyî hemû lihevhatinan diparêze. Pêşgira vala bi her mifteyê re lihev tê; heke pêşgir dubare bibe, nirxa dawî tê girtin, û aboneyên pir ên bi heman pêşgirê divê pêşî werin komkirin.
+9xEH8t3d9rtA5EU-zLL3aQ Di dema avakirinê de, li gorî byteyan bi awayekî stabîl tê rêzkirin, paşê li gorî pêşgirên hevpar tê komkirin. Lêgerîn dema ku li şaxeke tenê an li girêdanekê rast tê ku hemû byteyên destpêkê tê qeverandin, rasterast cihê xwe destnîşan dike; ji bo girêdanên din lêgerîna nîvparçeyî tê bikaranîn, paşê hemû etîket tê berawirdkirin. Hejmara şaxan ji ber sînorên nirxên byteyekê tê sînorkirin, û dema pêwîst bi dirêjahiya mifteya lêgerînê re bi awayekî xêzikî zêde dibe. Nûvekirin pêdivî bi ji nû ve avakirina snapshotê heye; di dema veguherandinê de divê ji bo indeksên nû û kevn û herwiha buffera avakirinê bîranîn were veqetandin.
+@README.md/or/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # ବାଇଟ୍ ପ୍ରେଫିକ୍ସ ସୂଚୀ
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ପାଠ-ଅଧିକ-ଲେଖା-କମ୍ ରୂଟିଂ ଟେବୁଲ ଏବଂ ସବ୍ସ୍କ୍ରିପ୍ସନ୍ ଟେବୁଲ ପାଇଁ ଅପରିବର୍ତ୍ତନୀୟ ସ୍ନାପସ୍ହଟ ତିଆରି କରେ। ଏହା ପାଖପାଖି ଶାଖାକୁ ଅନୁକ୍ରମିକ ନୋଡ଼ ଅନ୍ତରାଳରେ ସ୍ଥାପନ କରେ, ସାଧାରଣ ପଥ କେବଳ ଗୋଟିଏ ପ୍ରତିରେ ସଂରକ୍ଷିତ ହୁଏ। ପ୍ରଶ୍ନ ଗୋଟିଏ ପଥ ଅନୁସରଣ କରି ମେଳ ଖାଏ, ମେମୋରୀ ବଣ୍ଟନ କରେ ନାହିଁ, ଅକ୍ଷର କୋଡ଼ିଂ ଉପରେ ନିର୍ଭରଶୀଳ ନୁହେଁ।
+mam74TXYfvXwZ8xNmyZa9A # ପ୍ରୟୋଗ
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ଛୋଟରୁ ବଡ଼ କ୍ରମରେ ପ୍ରେଫିକ୍ସର ବାଇଟ୍ ସଂଖ୍ୟା ଏବଂ ମାନର ସମ୍ପର୍କ ଫେରାଇଦେଇଥାଏ। ରୂଟିଂ ପ୍ରଥମେ ନିଷ୍କ୍ରିୟ ପ୍ରବେଶକୁ ଛାଣି କାଢ଼େ, ତା'ପରେ ଶେଷ ଆଇଟମ୍ ନିଏ। ସବ୍ସ୍କ୍ରିପ୍ସନ୍ ସମସ୍ତ ମେଳ ଧରାକୁ ରଖି ରଖେ। ଖାଲି ପ୍ରେଫିକ୍ସ ଯେକୌଣସି କୀ ସହିତ ମେଳ ଖାଏ, ପୁନରାବୃତ୍ତି ପ୍ରେଫିକ୍ସ ପାଇଁ ଶେଷ ମାନ ନିଆଯାଏ, ଏକ ପ୍ରେଫିକ୍ସର ଏକାଧିକ ସବ୍ସ୍କ୍ରାଇବରକୁ ପ୍ରଥମେ ଗ୍ରୁପ୍ କରାଯିବା ଆବଶ୍ୟକ।
+9xEH8t3d9rtA5EU-zLL3aQ ନିର୍ମାଣ ସମୟରେ ବାଇଟ୍ ଅନୁସାରେ ସ୍ଥିର କ୍ରମରେ ଧରି ହୋଇଥାଏ, ତା'ପରେ ସାଧାରଣ ପ୍ରେଫିକ୍ସ ଅନୁସାରେ ଗ୍ରୁପ୍ କରାଯାଏ। ପ୍ରଶ୍ନ ଗୋଟିଏ ଶାଖା କିମ୍
+@README.md/as/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # বাইট উপসৰ্গ সূচক
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex`-এ কম লিখা আৰু বেছি পঢ়া ৰাউটিং টেবুল আৰু চাবস্ক্ৰিপচন টেবুলৰ বাবে অপৰিৱৰ্তনীয় স্নেপশ্বট নিৰ্মাণ কৰে। ই পাৰ্শ্বৱৰ্তী শাখাসমূহক ক্ৰমাগত ন'ড-পৰিসৰত ৰাখে আৰু উমৈহতীয়া পথৰ কেৱল এটা প্ৰতিলিপি সংৰক্ষণ কৰে। অনুসন্ধানে এটা পথ অনুসৰি মিল কৰে; মেম'ৰি বণ্টন নকৰে আৰু বৰ্ণ-এনক'ডিংৰ ওপৰত নিৰ্ভৰ নকৰে।
+mam74TXYfvXwZ8xNmyZa9A # ব্যৱহাৰ
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching`-এ চুটিৰ পৰা দীঘলীয়া ক্ৰমে উপসৰ্গৰ বাইটসংখ্যা আৰু মানৰ ৰেফাৰেন্স ঘূৰাই দিয়ে। ৰাউটিংয়ে প্ৰথমে অৱৈধ এণ্ট্ৰিসমূহ বাদ দিয়ে, তাৰ পিছত শেষটো এণ্ট্ৰি লয়। চাবস্ক্ৰিপচনে সকলো মিল সংৰক্ষণ কৰে। খালী উপসৰ্গে যিকোনো কীৰ সৈতে মিল কৰে; পুনৰাবৃত্ত উপসৰ্গৰ ক্ষেত্ৰত শেষৰ মানটো লোৱা হয়, আৰু একে উপসৰ্গৰ একাধিক চাবস্ক্ৰাইবাৰক প্ৰথমে গোটত ভাগ কৰিব লাগে।
+9xEH8t3d9rtA5EU-zLL3aQ নিৰ্মাণৰ সময়ত বাইট অনুসৰি সুস্থিৰভাৱে ক্ৰমবদ্ধ কৰাৰ পিছত উমৈহতীয়া উপসৰ্গ অনুসৰি গোটত ভাগ কৰা হয়। অনুসন্ধানে এটা মাত্ৰ শাখা থকা বা সকলো প্ৰথম বাইটক আৱৰি লোৱা ন'ড পালে পোনপটীয়াকৈ স্থান নিৰ্ধাৰণ কৰে; অন্যান্য ন'ডত দ্বিভাজন অনুসন্ধান ব্যৱহাৰ কৰি তাৰ পিছত সম্পূৰ্ণ টেগ তুলনা কৰা হয়। শাখাৰ সংখ্যা এটা বাইটৰ মান-পৰিসৰৰ দ্বাৰা সীমাবদ্ধ, আৰু সময়-জটিলতা অনুসন্ধান-কীৰ দৈৰ্ঘ্যৰ সৈতে ৰৈখিকভাৱে বৃদ্ধি পায়। আপডেটৰ বাবে স্নেপশ্বট পুনৰ নিৰ্মাণ কৰিব লাগে; সলনিৰ সময়ত পুৰণি আৰু নতুন সূচকৰ লগতে নিৰ্মাণ-বাফাৰৰ বাবেও একেলগে মেম'ৰি ৰিজাৰ্ভ কৰিব লাগে।
+@README.md/af/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Byte-prefiksindeks
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` bou onveranderlike foto's vir die leesdominant, skryfswak routetabel en intekentabel. Dit plaas aangrensende takke in aaneenlopende knoopintervalles; gedeelde paaie word slegs een keer gestoor. Die opvrag skik langs 'n enkele pad, sonder geheue-toewysing en onafhanklik van karakterkodering.
+mam74TXYfvXwZ8xNmyZa9A # Gebruik
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` keer van kort na lang die bytesaamte van die prefiks en die verwysing na die waarde terug. Routering filter eers ongeldige items uit en neem dan die laaste. Intekening behou alle treffings. 'n Leë prefiks skik met enige sleutel; dubbele prefikses neem die laaste waarde; verskeie intekenaars met dieselfde prefiks moet eers gegroepeer word.
+9xEH8t3d9rtA5EU-zLL3aQ By die bouproses word per byte stabiel gesorteer, daarna gegroeper volgens gemeenskaplike prefiks. Wanneer 'n opvrag 'n knoop met 'n enkel tak of een wat alle eerste bytes dek teenkom, word dit direk bereik; vir ander knoope word binaire soek gebruik en dan die volle etiket vergelyk. Die aantal takke is beperk deur die een-byte-waardegebied; die verloopstyd groei lineêr met die sleutellengte van die opvrag. Bywerkings vereis dat die foto herbou word; tydens oorskakel moet geheue gelyktydig vir die ou en nuwe indeks sowel as die boubuffer gereserveer word.
+@README.md/kk/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Байттық алдыңғы жол индексі
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` оқу жиі, жазу сирек кездесетін бағыттау кестелері мен жазылым кестелері үшін өзгермейтін сәт суреттерін құрайды. Ол жаны-жағындағы тармақтарды үздіксіз торап аралығына жайласыды, ортақ жол тек бір рет сақталады. Сұрау бірыңғай жол бойынша сәйкестендіреді, жад бөлмейді, таңба кодтауына тәуелді емес.
+mam74TXYfvXwZ8xNmyZa9A # Қолдану
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` алдыңғы жолдың байт санын және мәнінің сілтемесін қысқадан ұзаға қарай қайтарады. Бағыттау алдымен өтпеген жазбаларды сүзіп, соңынан соңғы элементті алады. Жазылым барлық сәйкестіктерді сақтайды. Бос алдыңғы жол кез келген кілтпен сәйкес келеді, қайталанатын алдыңғы жол үшін соңғы мән алынады, бір алдыңғы жолдың бірнеше жазылушысы алдымен топталады.
+9xEH8t3d9rtA5EU-zLL3aQ Құрастыру кезінде байттар бойынша тұрақты реттеу жүргізіліп, соңынан ортақ алдыңғы жол бойынша топтастырылады. Сұрау бір тармақты немесе барлық бастапқы байттарды қамтитын торапқа келгенде тікелей орнын анықтайды, басқа тораптарда бинарлы іздеу қолданылып, бүкіл тағда белгісін салыстырады. Тармақтар саны бір байттың мәндер аралығымен шектелген, уақыт сұрау кілтінің ұзындығына сызықтық түрде өседі. Жаңарту үшін сәт суретін қайта құру қажет, ауысу кезінде ескі және жаңа индекстер мен құрастыру буферлеріне бір мезгілде жад орыны бөлу керек.
+@README.md/lt/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Baitų prefiksų indeksas
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` sukuria nekintamus momentinius vaizdus dažnai skaitomoms, retai rašomoms maršrutizavimo ir prenumeratos lentelėms. Jis gretimas šakas išdėsto vienoje tęstinėje mazgų srityje, o bendrus kelius išsaugo tik vieną kartą. Užklausa atitiktį ieško vienu keliu, neskirdama atminties ir nepriklausydama nuo simbolių kodavimo.
+mam74TXYfvXwZ8xNmyZa9A # Naudojimas
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` nuo trumpiausio prie ilgiausio grąžina prefikso baitų skaičių ir nuorodą į reikšmę. Maršrutizavime pirmiausia atmetami nebegaliojantys įrašai, o po to renkamasis paskutinis elementas. Prenumeratoje išlaikomi visi atitinkantys elementai. Tuščias prefiksas atitinka bet kurį raktą, pasikartojantiems prefiksams imama paskutinė reikšmė, keli prenumeratoriai su tuo pačiu prefiksu turi būti pirmiausia sugrupuoti.
+9xEH8t3d9rtA5EU-zLL3aQ Kuriant pagal baitus atliekamas stabilus rikiavimas, o paskui – grupavimas pagal bendrus prefiksus. Užklausoje, sutikus vieną šaką arba mazgą, apimantį visus pirmuosius baitus, vieta nustatoma tiesiogiai; kituose mazguose taikoma dvinarė paieška, o palyginama visa žymos dalis. Šakų skaičių riboja vieno baito reikšmių intervalas, o laikas auga tiesiškai pagal rakto ilgį. Atnaujinus reikalinga iš naujo sukurti momentinį vaizdą, o perjungimo metu atmintį reikia rezervuoti ir senajam, ir naujajam indeksui bei kūrimo buferiui.
+@README.md/be/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Індэкс байтавых прыставак
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` будуе нязменныя здымкі маршрутных і падпісачных табліц, у якіх пераважае чытанне. Ён размяшчае суседнія галіны ў непарыўных інтэрвалах вузлоў, а агульныя шляхі захоўвае толькі адзін раз. Пошук ідзе ўздоўж аднаго шляху без выдзялення памяці і без залежнасці ад кадавання сімвалаў.
+mam74TXYfvXwZ8xNmyZa9A # Выкарыстанне
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` вяртае ад меншай да большай даўжыні колькасць байтаў прыстаўкі і спасылкі на значэнні. Маршруты спачатку адфільтроўваюць несапраўдныя запісы, а потым бераць апошні. Падпіскі захоўваюць усе супадзенні. Пустая прыставка супадае з любым ключом; пры паўторных прыстаўках бярэцца апошняе значэнне, а некалькі падпісчыкаў з адной прыстаўкай трэба спачатку згрупаваць.
+9xEH8t3d9rtA5EU-zLL3aQ Пры будаве элементы стабільна сартуюцца паводле байтаў, а потым групуюцца паводле агульных прыставак. Калі пошук трапляе на вузел з адной галіной або які ахоплівае ўсе першыя байты, пазіцыя вызначаецца непасрэдна; для астатніх вузлоў выкарыстоўваецца двайковы пошук з наступным параўнаннем цэлага тэга. Колькасць галін абмежавана дыяпазонам значэнняў аднаго байта, а час выканання расце лінейна з даўжынёй ключа пошуку. Абнаўленне патрабуе перабудовы здымка; падчас пераключэння трэба адначасова выдзяліць памяць для старога і новага індэксаў і буфера стварэння.
+@README.md/ne/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # बाइट उपसर्ग सूचकाङ्क
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ले पढाइ धेरै र लेखाइ कम हुने राउटिङ तालिका र सदस्यता तालिकाका लागि अपरिवर्तनीय स्न्यापशट निर्माण गर्छ। यसले छिमेकी शाखाहरूलाई निरन्तर नोड अन्तरालमा राख्छ र साझा पथको केवल एउटा प्रति सञ्चय गर्छ। खोजी एउटै पथअनुसार मिलान गर्छ, मेमोरी आवंटन गर्दैन र वर्ण एन्कोडिङमा निर्भर गर्दैन।
+mam74TXYfvXwZ8xNmyZa9A # प्रयोग
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ले छोटोदेखि लामो क्रममा उपसर्गका बाइट सङ्ख्या र मानको सन्दर्भ फिर्ता गर्छ। राउटिङले पहिले अमान्य आइटमहरू छानेर पछि अन्तिम आइटम लिन्छ। सदस्यताले सबै मिलानहरू राख्छ। खाली उपसर्गले जुनसुकै कुञ्जीसँग मिलान गर्छ, दोहोरिएका उपसर्गका लागि अन्तिम मान लिन्छ, र एउटै उपसर्गका धेरै सदस्यहरूलाई पहिले समूहबद्ध गर्नुपर्छ।
+9xEH8t3d9rtA5EU-zLL3aQ निर्माण गर्दा पहिले बाइटअनुसार स्थिर क्रमबन्दी गरिन्छ, त्यसपछि साझा उपसर्गअनुसार समूहबद्ध गरिन्छ। खोजीले एकल शाखा वा सबै प्रारम्भिक बाइट समेट्ने नोड भेटिए सीधै स्थान निर्धारण गर्छ; अन्य नोडहरूमा द्विभाजी खोजी गरेपछि सम्पूर्ण ट्याग तुलना गरिन्छ। शाखाको सङ्ख्या एउटा बाइटको मान दायराले सीमित हुन्छ र समय खर्च खोजी कुञ्जीको लम्बाइसँगै रैखिक रूपमा बढ्छ। अपडेट गर्दा स्न्यापशट पुनःनिर्माण गर्नुपर्छ; स्विच गर्ने बेला नयाँ र पुरानो सूचकाङ्क तथा निर्माण बफरका लागि एउटैसाथ मेमोरी छुट्याउनुपर्छ।
+@README.md/sk/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Index predpony bajtov
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` vytvorí nemenný snímok smerovacej tabuľky a tabuľky odberov, ktoré sú určené pre vysoké čítanie a nízke zapisovanie. Susedné vetvy umiestňuje do spojitých intervalov uzlov a spoločné cesty ukladá iba raz. Vyhľadávanie prebieha pozdĺž jednej cesty bez pridelenia pamäte a bez závislosti od kódovania znakov.
+mam74TXYfvXwZ8xNmyZa9A # Použitie
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` vracia počet bajtov predpony a odkaz na hodnotu od najkratšej po najdlhšiu predponu. Smerovacia tabuľka najprv odfiltruje neplatné položky a potom vezme poslednú z nich. Odbery zachovávajú všetky zhody. Prázdna predpona zodpovedá ľubovoľnému kľúču, pri opakujúcich sa predponách sa berie posledná hodnota a viacerých odberateľov s rovnakou predponou treba najprv zoskupiť.
+9xEH8t3d9rtA5EU-zLL3aQ Pri vytváraní sa údaje stabilne zoradia podľa bajtov a následne sa zoskupia podľa spoločných predpon. Ak vyhľadávanie narazí na vetvu s jediným odnožom alebo na uzol pokrývajúci všetky úvodné bajty, nájde cieľ priamo; v ostatných uzloch použije binárne vyhľadávanie a potom porovná celý štítok. Počet vetiev je obmedzený rozsahom hodnôt jedného bajtu a čas potrebný na operáciu rastie lineárne s dĺžkou vyhľadávaného kľúča. Aktualizácie vyžadujú prebudovanie snímku, preto je počas prepínania potrebné vyhradiť pamäť súčasne pre starý aj nový index a vyrovnávaciu oblasť na vytvorenie nového indexu.
+@README.md/bg/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Индекс на байтовите префикси
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` създава неизменяем моментен снимък за таблици за маршрутизация и абонаменти, които се четат често, но се обновяват рядко. Съседните разклонения се поставят в непрекъснати диапазони от възли, а общите пътища се съхраняват само веднъж. Търсенето съвпада по един път, без да разпределя памет и без да разчита на кодировка на знаците.
+mam74TXYfvXwZ8xNmyZa9A # Използване
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` връща от най-късия към най-дългия префикс броя байтове и препратка към стойността. Маршрутизацията първо филтрира невалидните записи, след което взема последния. Абонаментите запазват всички съвпадения. Празният префикс съвпада с всеки ключ; при повтарящи се префикси се взема последната стойност, а множество абонати с един и същ префикс трябва първо да бъдат групирани.
+9xEH8t3d9rtA5EU-zLL3aQ При изграждането се извършва стабилно сортиране по байтове, последвано от групиране по общи префикси. Търсенето директно определя позицията, когато срещне възел с едно разклонение или възел, покриващ всички първи байтове; за останалите възли се използва двоен претърсване, след което се сравнява целият етикет. Броят на разклоненията е ограничен от диапазона на стойностите на един байт, а времето нараства линейно с дължината на търсения ключ. Обновяването изисква пресъздаване на моментния снимък, а по време на превключването трябва едновременно да се запази памет за стария и новия индекс и за буфера за изграждане.
+@README.md/hr/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indeks bajtovskih prefiksa
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` izrađuje nepromjenjive snimke tablica usmjeravanja i pretplata, koje se uglavnom čitaju, a rijetko ažuriraju. Susjedne grane smješta u susjedne raspone čvorova, a zajedničke putove pohranjuje samo jednom. Pretraga prati jedan put, ne dodjeljuje memoriju i ne ovisi o kodiranju znakova.
+mam74TXYfvXwZ8xNmyZa9A # Upotreba
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` vraća broj bajtova prefiksa i referencu na vrijednost, od najkraćeg prema najdužem. Tablica usmjeravanja najprije filtrira nevažeće stavke, a zatim uzima posljednju. Pretplate zadržavaju sva podudaranja. Prazan prefiks podudara se s bilo kojim ključem, a kod ponovljenih prefiksa uzima se posljednja vrijednost; pretplatnike s istim prefiksom potrebno je najprije grupirati.
+9xEH8t3d9rtA5EU-zLL3aQ Prilikom izrade podaci se stabilno sortiraju po bajtovima, a zatim grupiraju prema zajedničkim prefiksima. Tijekom pretrage čvor s jednom granom ili čvor koji obuhvaća sve početne bajtove izravno se pronalazi; za ostale čvorove primjenjuje se binarna pretraga, nakon čega se uspoređuje cijela oznaka. Broj grana ograničen je rasponom vrijednosti jednog bajta, a vrijeme izvođenja linearno raste s duljinom ključa pretrage. Ažuriranje zahtijeva ponovnu izradu snimke, pa se tijekom prebacivanja memorija mora rezervirati istodobno za stari i novi indeks te za međuspremnik za izradu.
+@README.md/sr/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Индекс префикса по бајтовима
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` гради непроменљиве снимке за рутне и супскарипционе табеле које се углавном читају, а ретко пишу. Суседне гране смешта у непрекидне интервале чворова, а заједничке путеве чува само једном. Претрага прати један пут, не додељује меморију и не зависи од кодирања знакова.
+mam74TXYfvXwZ8xNmyZa9A # Употреба
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` враћа, од краћег ка дужем, број бајтова префикса и референцу на вредност. Рута најпре филтрира неважеће ставке, а затим узима последњу. Супскарипција задржава сва подударања. Празан префикс одговара сваком кључу, а код дуплираних префикса узима се последња вредност; више претплатника са истим префиксом мора се најпре разврстати у групе.
+9xEH8t3d9rtA5EU-zLL3aQ При изградњи се стабилно сортира по бајтовима, а затим групира по заједничким префиксима. Током претраге, када се наиђе на чвор са једном граном или на чвор који покрива све могуће почетне бајтове, положај се директно одређује; за остале чворове примењује се бинарна претрага, након чега се пореде целе ознаке. Број грана ограничен је опсегом вредности једног бајта, а време извршавања расте линеарно са дужином кључа претраге. Ажурирање захтева поновну изградњу снимка, а током преласка мора се истовремено резервисати меморија за стари и нови индекс, као и за бафер за изградњу.
+@README.md/ml/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # ബൈറ്റ് പ്രെഫിക്സ് സൂചിക
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` വായന അധികം, എഴുത്ത് കുറവുള്ള പലായന ടേബിളുകളിലും സബ്സ്‌ക്രിപ്‌ഷൻ ടേബിളുകളിലും അപരമാറ്റ സ്പോട്ട്‌ഷോട്ടുകൾ നിർമ്മിക്കുന്നു. അതിൽ സമീപ ശാഖകൾ തുടർച്ചയായ നോഡ് ഇടവേളകളിൽ വ്യവസ്ഥ ചെയ്യപ്പെടുന്നു; സാധാരണ പാതകൾ ഒരിക്കൽ മാത്രം സംരക്ഷിക്കപ്പെടുന്നു. ചോദ്യം ഒരൊറ്റ പാതയിലൂടെ മാത്രം മതിക്കപ്പെടുന്നു, മെമ്മറി അനുവദിക്കുന്നില്ല, അക്ഷര കോഡിംഗിനെ ആശ്രയിക്കുന്നില്ല.
+mam74TXYfvXwZ8xNmyZa9A # ഉപയോഗം
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ഏറ്റവും ചെറുതാണ് മുതൽ ഏറ്റവും വലുതാണ് വരെയുള്ള പ്രെഫിക്സുകളുടെ ബൈറ്റ് എണ്ണവും മൂല്യങ്ങളുടെ സ്പർശിക്കലുകളും തിരികെ നൽകുന്നു. പലായനം ക്ഷയിച്ച പേജുകളെ ആദ്യം ചോരുത് ചെയ്ത്, അതിനു ശേഷം അവസാന പേജ് തിരഞ്ഞെടുക്കുന്നു. സബ്സ്‌ക്രിപ്‌ഷൻ എല്ലാ മതിക്കലുകളും സംരക്ഷിക്കുന്നു. മൂല പ്രെഫിക്സ് ഏത് കീയുമായി മതിക്കുന്നു, ആവർത്തിച്ച പ്രെഫിക്സുകൾ അവസാന മൂല്യം എടുക്കുന്നു, ഒരേ പ്രെഫിക്സുള്ള പല സബ്സ്‌ക്രിബറുകളും ആദ്യം ഗ്രൂപ്പ് ചെയ്യേണ്ടതുണ്ട്.
+9xEH8t3d9rtA5EU-zLL3aQ നിർമ്മാണ സമയത്ത് ബൈറ്റുകളാൽ സ്ഥിരമായ ക്രമീകരണം ചെയ്ത്, പിന്നീട് സാധാരണ പ്രെഫിക്സ് പ്രകാരം ഗ്രൂപ്പ് ചെയ്യുന്നു. ചോദ്യം ഒരൊറ്റ ശാഖയോ എല്ലാ ആദ്യ ബൈറ്റുകളും ഉൾക്കൊള്ളുന്ന നോഡോ കണ്ടെത്തുമ്പോൾ നേരിട്ട് ലൊക്കേറ്റ് ചെയ്യുന്നു; മറ്റ് നോഡുകൾക്ക് ബൈനറി തിരയൽ ഉപയോഗിച്ച്, പിന്നീട് മുഴുവൻ ലേബൽ താരതമ്യം ചെയ്യുന്നു. ശാഖ എണ്ണം ഒരൊറ്റ ബൈറ്റിന്റെ മൂല്യ ശ്രേണിയിലൂടെ പരിമിതമാക്കുന്നു, സമയം ചോദ്യ കീയുടെ നീളത്തിനനുസരിച്ച് രേഖീയമായി വളരുന്നു. അപ്ഡേറ്റുകൾ സ്പോട്ട്‌ഷോട്ട് പുനഃനിർമ്മാണം ആവശ്യമാക്കുന്നു; സ്വിച്ചിംഗ് സമയത്ത് പുതിയതും പഴയതും സൂചികകളെക്കൂടാതെ നിർമ്മാണ ബഫറുകൾക്കും മെമ്മറി ഒരേസമയം വിട്ടുകൊടുക്കണം.
+@README.md/da/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Bytepræfixindeks
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` bygger immutable snapshots til routing- og abonnementstabeller med høj læse- og lav skrivebelastning. Tilstødende grene placeres i sammenhængende nodeintervaller, og fælles stier opbevares kun én gang. Spørgsmål matcher langs én sti, allokerer ingen hukommelse og er uafhængige af karakterkodning.
+mam74TXYfvXwZ8xNmyZa9A # Brug
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` returnerer byteantal og værdireferencer for præfikser i rækkefølgen kort til lang. Routing filtrerer først deaktiverede posteringer og tager derefter den sidste. Abonnementer beholder alle matches. En tom præfix matcher vilkårlige nøgler, ved duplikerede præfikser tages den sidste værdi, og flere abonnenter med samme præfix skal grupperes først.
+9xEH8t3d9rtA5EU-zLL3aQ Ved opbygning sorteres stabilt efter byte, hvorefter der grupperes efter fælles præfix. Når et spørgsmål møder en node med kun én gren eller der dækker alle mulige første byte, placeres resultatet direkte. Øvrige noder søges med binær søgning, hvorefter hele etiketsektioner sammenlignes. Antallet af grene er begrænset af værdiområdet for ét byte, og køretiden vokser lineært med længden af den forespurgte nøgle. Opdateringer kræver genopbygning af snapshot, og under skift skal der reserveres hukommelse simultant til både det gamle og det nye indeks samt byggeribufferen.
+@README.md/am/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # የባይት ቅድመ-ግላጭ ማስቀመጫ
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` በብዛት የሚነበቡ፣ በጥቂት የሚጻጻጩን የመንገድ እና የመንጋገሪያ ሰገራት ለማስፋፊያ የማይቀየር ቅጽሎችን ይገነባል። ተቀራሪ ቅርንጫፎችን በተከታታይ የኖድ ክልሎች ውስጥ ያስቀምጣል፤ የጋራ መንገዶችን በአንድ ቅጽል ብቻ ይያዛል። ፍለጋ በአንድ መንገድ ብቻ ይገናኛል፣ ማህተም አያስይዝም፣ የድንግጋጤ ኮዲንግ ላይም አይወክልም።
+mam74TXYfvXwZ8xNmyZa9A # መጠቀሚያ
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ከአጭሩ ወደ ረጅሙ በደረጃ የቅድመ-ግላጭ ባይት ቁጥሮችን እና የዋጋ ግልጾችን ይመልሳል። መንገድ ለቀድሞ ያልተሟሉ ድርዲዎችን ያጣራል፣ ከዚያም የመጨረሻውን አጽሙ ይወስዳል። መንጋገሪያ ሁሉንም ግጣሚያ ይጠብቃል። ባዶ ቅድመ-ግላጭ ምንም ቁልፍ ይገናኛል፣ ድግግሞሽ ያለው ቅድመ-ግላጭ የመጨረሻውን ዋጋ ይወስዳል፣ ተመሳሳይ ቅድመ-ግላጭ ያላቸው ብዙ መንጋገሪያዎች መጀመሪያ ሊከፋፈሉ ይገባል።
+9xEH8t3d9rtA5EU-zLL3aQ በመሥሪያ ጊዜ በባይት ቋሚ ደረጃ ይቀመጣል፣ ከዚያም በጋራ ቅድመ-ግላጭ ይከፋፈላል። ፍለጋ የአንድ ቅርንጫፍ ያለው ወይም ሁሉንም መጀመሪያ ባይቶችን ያጠቃለሉ ኖድ ሲያግኛ ቀጥተኛ ማግኛ ይጠቀማል፤ ሌሎቹ ኖዶች በሁለትኛ ፍለጋ ይጠቀማሉ፣ ከዚያም ሙሉውን መለያ ይነጣጥራሉ። የቅርንጫፎች ቁጥር በአንድ ባይት ዋጋ ክልል ይገደባል፣ ጊዜም ከፍለጋ ቁልፍ ርዝመት ጋር በመስመራዊ ይጨምራል። ማዘጋጃጀት ስኒፕሾቱን ማዳመጥ ይጠይቃል፤ በመቀየሪያ ጊዜ ለአላት እና ለአዲስ ማስቀመጫ እና ለመሥሪያ ቆዳ በአንድ ጊዜ ማህተም መያዝ ያስፈልጋል።
+@README.md/el/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Ευρετήριο προθέσεων ανά byte
+nHHg8bvCfHvDSF7v0la3oA Το `PrefixIndex` δημιουργεί αμετάβλητα στιγμιότυπα για πίνακες δρομολόγησης και συνδρομών με υψηλό φορτίο αναγνώσεων και σπορές εγγραφές. Τοποθετεί τα γειτονικά κλαδιά σε διαδοχικά διαστήματα κόμβων, αποθηκεύοντας τα κοινά διαδρόμα μόνο μία φορά. Η αναζήτηση αντιστοιχεί κατά μήκος ενός μονοπατιού, χωρίς εκχώρηση μνήμης και χωρίς εξάρτηση από κωδικοποίηση χαρακτήρων.
+mam74TXYfvXwZ8xNmyZa9A # Χρήση
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ Το `matching` επιστρέφει, από μικρό σε μεγάλο μήκος, τον αριθμό των byte του προθέματος και αναφορά στην τιμή. Ο πίνακας δρομολόγησης φιλτράρει πρώτα τα άκυρα στοιχεία και στη συνέχεια λαμβάνει το τελευταίο. Οι συνδρομές διατηρούν όλες τις αντιστοιχίες. Κενό προθεμα αντιστοιχεί σε οποιοδήποτε κλειδί, τα επαναλαμβανόμενα προθέματα λαμβάνουν την τελευταία τιμή, ενώ πολλαπλοί συνδρομητές με το ίδιο προθεμα πρέπει να ομαδοποιηθούν πριν.
+9xEH8t3d9rtA5EU-zLL3aQ Κατά τη δημιουργία γίνεται σταθερή ταξινόμηση ανά byte και κατόπιν ομαδοποίηση ανά κοινό προθεμα. Όταν η αναζήτηση συναντήσει κόμβο με ένα μόνο κλαδί ή που καλύπτει όλα τα πρώτα byte, εντοπίζει άμεσα· στους υπόλοιπους κόμβους χρησιμοποιείται δυαδική αναζήτηση και κατόπιν σύγκριση ολόκληρης της ετικέτας. Ο αριθμός των κλαδιών περιορίζεται από το εύρος τιμών ενός byte, ενώ ο χρόνος εκτέλεσης αυξάνεται γραμμικά με το μήκος του κλειδιού αναζήτησης. Οι ενημερώσεις απαιτούν επανασύσταση του στιγμιοτύπου· κατά την εναλλαγή πρέπει να διατίθεται μνήμη ταυτόχρονα για τον παλιό και τον νέο δείκτη καθώς και για την αποθήκη κατασκευής.
+@README.md/eu/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Byte aurrerakoien indizea
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` irakurketa ugari eta idazketa gutxiko bideztatze-taulak eta harpidetza-taulak direnentzat snapshot inmutableak eraikitzen ditu. Adar ondoanak nodo-tarte jarraian kokatzen ditu, eta bide partekatuen ez du bikoizten. Keta bide bakar batean egiten da, ez du memoria banatzen, eta ez da karaktere-ehukeraren menpe.
+mam74TXYfvXwZ8xNmyZa9A # Erabilera
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` aurrerakoien byte kopurua eta balioen erreferentziak itzultzen ditu, laburretik luzeera. Bideztaketan, desgideratu diren sarrerak lehen iragaten dira, eta gero azkenena hartzen da. Harpidetzek bat-etortze guztiak mantentzen dituzte. Aurrerakoia hutsak edozein tekla batzen du, aurrerakoia errepikatu bada azken balioa hartzen da, eta aurrerakoia bereko hainbat harpidedunek lehen talaka behar dute.
+9xEH8t3d9rtA5EU-zLL3aQ Eraikitzean, bytez ordenaketa egonkorra egiten da, eta gero aurrerakoia partekatuen arabera talakatzen da. Keta adar bakarreko edo lehen byte guztiak estaltzen dituen nodoa aurkitzen duenean zuzenean kokatzen da; beste nodoen kasuan bilaketa bikoitza erabiltzen da, eta gero etiketa osoa konparatzen da. Adar kopurua byte bakar baten balio-tarteak mugatzen du, eta denbora keta-teklen luzerarekin linealki hazten da. Eguneratzeko snapshota berregitu behar da, eta trantsizioan indize zaharra, berria eta eraikuntza-buferra aldi berean memoria erreserbatu behar da.
+@README.md/sw/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indeksi ya Kiambishi cha Baiti
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` huunda nakala isiyobadilika kwa jedwali la urejeshaji na la usajili ambapo kusoma ni nyingi kuliko kuandika. Huweka matawi yanayofuatana kwenye vipindi vya kina vya mfululizo, huku njia za pamoja zikihifadhiwa mara moja tu. Utafiti hufuata njia moja tu ya ulinganishaji, haugawii kumbukumbu, wala hutegemei ukodishaji wa wahusika.
+mam74TXYfvXwZ8xNmyZa9A # Matumizi
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` hurejesha, kuanzia fupi hadi ndefu, idadi ya baiti za kiambishi pamoja na marejeo ya thamani. Urejeshaji huchuja kwanza vigezo vilivyopita wakati, kisha huchukua kipengele cha mwisho. Usajili huhifadhi vigezo vyote vinavyolingana. Kiambishi tupu hulingana na ufunguo wowote; kiambishi kinaporudiwa, thamani ya mwisho ndiyo inachukuliwa, na wasajili kadhaa wenye kiambishi kilekile lazima kwanza wawekwe kwenye makundi.
+9xEH8t3d9rtA5EU-zLL3aQ Wakati wa ujenzi, vipengele hupangwa kwa uthabiti kulingana na baiti, kisha vikigawanywa katika makundi kulingana na viambishi vya pamoja. Utafiti unapokutana na kina chenye tawi moja au kina kinachofunika baiti zote za mwanzo, hutambua mahali moja kwa moja; kwenye kina kingine hutumia utafutaji wa nusu, kisha hulinganisha lebo nzima. Idadi ya matawi inakabiliwa na kikomo cha thamani za baiti moja, na muda unaotumika huongezeka kwa kasi ya mstari kulingana na urefu wa ufunguo unaotafutwa. Sasisho huhitaji kujenga tena nakala; wakati wa kubadilisha, kumbukumbu lazima iwekwe kwa ajili ya fahirisi mpya na ya zamani pamoja na kumbukumbu ya kati ya ujenzi.
+@README.md/uz/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Bayt prefiksi indeksi
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ko'p o'qiladigan, kam yoziladigan marshrutlash va obuna jadvallari uchun o'zgarmas snaypshot yaratadi. U qo'shna tarmoqlarni ketma-ket tugun oraliqlariga joylashtiradi, umumiy yo'llar esa faqat bir marta saqlanadi. Qidiruv bitta yo'l bo'ylab moslashtiriladi, xotira ajratilmaydi va belgilar kodlashiga bog'liq emas.
+mam74TXYfvXwZ8xNmyZa9A # Ishlatish tartibi
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` qisqasidan uzuniga qarab prefiksning bayt soni va qiymatga havolani qaytaradi. Marshrutlash avval amal qilish muddati tugagan yozuvlarni saralab tashlaydi, keyin so'nggi elementni oladi. Obuna esa barcha mos keladigan yozuvlarni saqlab qoladi. Bo'sh prefiks istalgan kalitga mos keladi, takroriy prefikslardan so'nggi qiymat olinadi, bir xil prefiksga ega ko'plab obunachilar esa avval guruhlanishi kerak.
+9xEH8t3d9rtA5EU-zLL3aQ Tuzilish paytida baytlar bo'yicha barqaror saralash, keyin esa umumiy prefikslar bo'yicha guruhlash amalga oshiriladi. Qidiruv bitta tarmoqli tugun yoki barcha boshlang'ich baytlarni qamrab oluvchi tugun bilan uchrashsa, bevosita joylashuv aniqlanadi; boshqa tugunlarda esa ikkilik qidiruv qo'llanib, keyin butun teg belgisi taqqoslanadi. Tarmoqlar soni bir bayt oladigan qiymatlar diapazoni bilan cheklanadi, bajarilish vaqti esa qidiruv kaliti uzunligiga nisbatan chiziqli ravishda oshadi. Yangilash snaypshotni qayta yaratishni talab qiladi; almashtirish davomida yangi va eski indekslar, shuningdek, tuzish buferi uchun bir vaqtning o'zida xotira ajratilishi kerak.
+@README.md/tl/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indeks ng byte prefix
+nHHg8bvCfHvDSF7v0la3oA Ang `PrefixIndex` ay bumubuo ng isang immutable na snapshot para sa mga routing table at subscription table na mas madalas basahin kaysa isulat. Inilalagay nito ang magkakatabing branch sa magkakasunod na node interval, at isang beses lang iniimbak ang karaniwang path. Ang pag-query ay sumusunod sa iisang path para sa pagtutugma, hindi naglalaan ng memorya, at hindi umaasa sa character encoding.
+mam74TXYfvXwZ8xNmyZa9A # Paggamit
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ Ang `matching` ay nagbabalik ng bilang ng byte ng prefix at reference sa value, mula sa pinakamaikli hanggang sa pinakamahaba. Sa pag-route, sinasala muna ang mga expired na entry, pagkatapos ay kinukuha ang huling item. Sa subscription, pinapanatili ang lahat ng tumutugma. Ang walang prefix ay tumutugma sa anumang key; kung may paulit-ulit na prefix, kinukuha ang huling value; at kung maraming subscriber ang may parehong prefix, kailangan muna silang i-grupo.
+9xEH8t3d9rtA5EU-zLL3aQ Sa pagbuo, nagsasagawa muna ito ng stable na pag-sort ayon sa byte, pagkatapos ay nag-grupo ayon sa karaniwang prefix. Kapag nag-query, direktang tinutukoy ang lokasyon kapag nakatagpo ng iisang branch o node na sumasaklaw sa lahat ng unang byte; sa ibang node, gumagamit ng binary search, at pagkatapos ay ikinukumpara ang buong label. Ang bilang ng branch ay limitado ng saklaw ng isang byte, at ang oras ng pagproseso ay lumalaki nang linear ayon sa haba ng query key. Ang pag-update ay nangangailangan ng muling pagbuo ng snapshot; sa panahon ng pagpapalit, kailangang maglaan ng memorya para sa luma at bagong index, pati na rin sa buffer para sa pagbuo.
+@README.md/ca/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Índex de prefixos de bytes
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` crea instantànies immutables per a taules de rutes i de subscripcions amb moltes lectures i poques escriptures. Col·loca les branques adjacents en intervals de nodes contigus i conserva una única còpia dels camins comuns. Les consultes coincideixen seguint un únic camí, sense reservar memòria ni dependre de la codificació de caràcters.
+mam74TXYfvXwZ8xNmyZa9A # Ús
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` retorna, de menor a major longitud, la quantitat de bytes del prefix i una referència al valor. Les taules de rutes filtren primer les entrades caducades i després prenen l’últim element. Les subscripcions conserven totes les coincidències. Un prefix buit coincideix amb qualsevol clau; si hi ha prefixos repetits, es pren l’últim valor, i diversos subscriptors amb el mateix prefix s’han d’agrupar primer.
+9xEH8t3d9rtA5EU-zLL3aQ Durant la construcció, els elements s’ordenen de manera estable per bytes i després s’agrupen segons el prefix comú. Quan una consulta arriba a un node d’una sola branca o que cobreix tots els primers bytes, es localitza directament; en els altres nodes s’utilitza cerca binària i després es compara tota l’etiqueta. El nombre de branques està limitat pel rang de valors d’un byte, i el temps d’execució augmenta linealment amb la longitud de la clau consultada. Les actualitzacions requereixen reconstruir la instantània; durant el canvi, cal reservar memòria simultàniament per als índexs nou i vell i per al búfer de construcció.
+@README.md/gd/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Clàr-innse ro-làimh bhìtean
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` a' cruthachadh snàithlean neo-atharraichte airson clàran-rathaid agus clàran fo-sgrìobhaidh aig a bheil barrachd leughaidhean na sgrìobhaidhean. Cuiridh e earrannan còmhla ann an raointean nod leantainneach, agus cha tèid ach aon leth-bhreac den t-slighe choitcheann a stòradh. Bidh ceistean a' co-fhreagairt ri slighe aon-ghreim gun chuimhne a bhith air a leithid agus gun eisimeileachd air còdachadh charactaran.
+mam74TXYfvXwZ8xNmyZa9A # Cleachdadh
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ Tha `matching` a' tilleadh, bho na fheadhainn as giorra gu na fheadhainn as fhaide, meud bhìtean nam ro-làimhean agus iomraidhean air na luachan. Bidh an rathad an toiseach a' sgaoileadh a-steach a' mhionaid neo-dhligheach, agus an uair sin a' gabhail an earragaidh mu dheireadh. Cumaidh fo-sgrìobhaidhean a h-uile co-fhreagairt. Co-fhreagraidh ro-làimh falamh ri iuchair sam bith; ma thèid ro-làimh ath-aithris, thèid an luach mu dheireadh a ghabhail, agus feumar iomadh neach-fo-sgrìobhaidh leis an aon ro-làimh a bhuidheannachadh an toiseach.
+9xEH8t3d9rtA5EU-zLL3aQ Nuair a thèid a thogail, thèid a rangachadh gu seasmhach a rèir bhìtean, agus an uair sin a bhuidheannachadh a rèir ro-làimhean coitcheann. Ma thachras ceist ri nod aig a bheil dìreach aon earrann no a chòmhdachas a h-uile bìte toiseachaidh, thèid a shuidheachadh gu dìreach; airson nodan eile, thèid lorg dà-earrann a chleachdadh, agus an uair sin thèid an leubail iomlan a choimeas. Tha àireamh nan earrannan air a cuingealachadh le raon luachan aon bhìte, agus bidh an ùine a thèid a chaitheamh a' fàs gu loidhneach le fad iuchair na ceiste. Feumar an snàithlean ath-thogail airson ùrachaidhean; rè an eadar-ghluasaid, feumar cuimhneachan a chumail airson an t-seann chlàr-innse, an clàr-innse ùr, agus a' bhùfair togail aig an aon àm.
+@README.md/cs/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Index bajtových předpon
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` sestavuje neměnné snímky směrovacích a předplatitelských tabulek určených pro časté čtení a vzácný zápis. Sousední větve umístí do neprodlených intervalů uzlů a společnou cestu ukládá pouze jednou. Dotaz provádí shodu podél jediné cesty, nealokuje paměť a nezávisí na kódování znaků.
+mam74TXYfvXwZ8xNmyZa9A # Použití
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` vrací od nejkratší k nejdelší předponě počet jejích bajtů a odkaz na hodnotu. Směrování nejprve odfiltruje neplatné položky a poté vezme poslední. Předplatitelská stránka zachovává všechny shody. Prázdná předpona odpovídá libovolnému klíči, opakování předpony bere poslední hodnotu a více předplatitelů se stejnou předponou musí být nejprve seskupeno.
+9xEH8t3d9rtA5EU-zLL3aQ Při sestavování se data stabilně seřadí podle bajtů a poté seskupí podle společných předpon. Dotaz u uzlu s jedinou větví nebo u uzlu pokrývajícího všechny možné první bajty lokalizuje přímo; u ostatních uzlů použije binární vyhledávání a následně porovná celý štítek. Počet větví je omezen rozsahem hodnot jednoho bajtu a doba zpracování roste lineárně s délkou hledaného klíče. Aktualizace vyžaduje přestavbu snímku a během přepínání je nutné zároveň rezervovat paměť pro starý i nový index a pro vyrovnávací paměť při sestavování.
+@README.md/ka/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # ბაიტების პრეფიქსის ინდექსი
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` წაკითხვით დატანძკებულ, წერით მსუბუქ მარშრუტიზაციისა და გამოწერების ცხრილებისთვის უცვლელ სნაპშოტებს აგებს. იგი მეზობელ შტოებს კვანძების უწყვეტ ინტერვალებში ათავსებს, საერთო გზებს კი მხოლოდ ერთი ასლი ინახავს. სერჩივამ ერთი გზის გასწვრივ ემთხვევა, მეხსიერებას არ გამოყოფს და სიმბოლოთა კოდირებაზე არ არის დამოკიდებული.
+mam74TXYfvXwZ8xNmyZa9A # გამოყენება
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` მოკლედან გრძელისკენ აბრუნებს პრეფიქსის ბაიტების რაოდენობასა და მნიშვნელობაზე მითითებებს. მარშრუტიზაცია ჯერ გადავადებულ ჩანაწერებს ფილტ
+9xEH8t3d9rtA5EU-zLL3aQ შენაწობისას ბაიტების მიხედვით სტაბილურად რიგდება, შემდეგ კი საერთო პრეფიქსების მიხედვით ჯგუფდება. მოთხოვნისას, თუ წყვეტა ერთი დარგისგან შედგება ან ყველა საწყის ბაიტს ფარავს, პოზიცია პირდაპირ განისაზღვრება; დანარჩენ წყვეტებში გამოიყენება ბინარული ძიება, რის შემდეგაც მთელი ეტიკეტი შედარდება. დარგების რაოდენობა ერთი ბაიტის მნიშვნელობების დიაპაზონითაა შეზღუდული, ხოლო შესრულების დრო წრფივად იზრდება მოთხოვნის გასაღების სიგრძესთან ერთად. განახლებისას სნაპშოტის ხელახალი ააშენებაა საჭირო; გადართვის დროს მეხსიერება უნდა გამოყოს ერთდროულად როგორც ძველის, ისე ახალი ინდექსისთვის, ასევე შენაწობის ბუფერისთვის.
+@README.md/sv/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Byteprefixindexering
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` skapar oföränderliga ögonblicksbilder för routningstabeller och prenumerationstabeller som dominerats av läsningar. Den placerar närbelägna grenar i sammanhängande nodintervall och sparar gemensamma vägar endast en gång. Sökningar matchar längs en enda väg, allokerar inget minne och är oberoende av teckenkodning.
+mam74TXYfvXwZ8xNmyZa9A # Användning
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` returnerar prefixens byteantal och referenser till värdena, sorterade från kortaste till längst. Vid routning filtreras ogiltiga poster bort först, varefter den sista matchande posten hämtas. Vid prenumeration behålls alla matchningar. Ett tomt prefix matchar valfri nyckel, vid upprepade prefix används det sista värdet, och flera prenumeranter med samma prefix måste grupperas först.
+9xEH8t3d9rtA5EU-zLL3aQ Vid konstruktion sorteras posterna stabilt bytevis och grupperas därefter efter gemensam prefix. Vid sökning lokaliserar man positionen direkt om noden har en enda gren eller täcker alla möjliga första bytes, medan övriga noder hanteras med binärsökning följt av jämförelse av hela etiketten. Antalet grenar begränsas av ett enskilt bytes värdemängd, och söktiden ökar linjärt med nyckelns längd. Uppdateringar kräver att ögonblicksbilden byggs om, och under omkopplingen måste minne reserveras för både det nya och det gamla indexet samt för konstruktionens buffert.
+@README.md/ur/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # بائٹس پری فکس انڈیکس
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ان روٹنگ اور سبسکرپشن ٹیبلز کے لیے غیر متغیر اسنیپ شاٹ بناتا ہے جن میں پڑھنے کی تعداد لکھنے سے زیادہ ہوتی ہے۔ یہ قریبی شاخوں کو مسلسل نوڈز کے وقفوں میں رکھتا ہے اور مشترکہ راستے کو صرف ایک بار محفوظ کرتا ہے۔ تلاش ایک ہی راستے پر مطابقت قائم کرتی ہے، کوئی میموری مختص نہیں کرتی اور حروف کی انکوڈنگ پر منحصر نہیں رہتی۔
+mam74TXYfvXwZ8xNmyZa9A # استعمال
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` مختصر سے طویل ترتیب میں پری فکس کے بائٹس کی تعداد اور قدر کے حوالے واپس کرتا ہے۔ روٹنگ پہلے غیر مؤثر اندراجات کو فلٹر کرتی ہے، پھر آخری اندراج منتخب کرتی ہے۔ سبسکرپشن تمام مطابقتیں برقرار رکھتی ہے۔ خالی پری فکس کسی بھی کلید سے مطابقت رکھتا ہے، دہرائے گئے پری فکس میں آخری قدر منتخب ہوتی ہے، اور ایک ہی پری فکس والے متعدد سبسکرائبرز کو پہلے گروپ بنانا پڑتا ہے۔
+9xEH8t3d9rtA5EU-zLL3aQ تعمیر کے وقت بائٹس کے لحاظ سے مستحکم ترتیب دی جاتی ہے، اس کے بعد مشترکہ پری فکس کے مطابق گروپ بنائے جاتے ہیں۔ تلاش کو جب کوئی واحد شاخ یا وہ نوڈ ملے جو تمام ابتدائی بائٹس کو کور کرتا ہو تو وہ براہِ راست مقام معلوم کر لیتی ہے؛ دیگر نوڈز پر بائنری تلاش استعمال کی جاتی ہے، جس کے بعد پورے لیبل کا موازنہ کیا جاتا ہے۔ شاخوں کی تعداد ایک بائٹ کی قدر کی حد سے محدود ہوتی ہے، جبکہ وقت کی کھپت تلاش کی کلید کی لمبائی کے ساتھ خطی طور پر بڑھتی ہے۔ اپ ڈیٹ کے لیے اسنیپ شاٹ دوبارہ بنانا ضروری ہوتا ہے، اور تبدیلی کے دوران نئے اور پرانے دونوں انڈیکس اور تعمیراتی بفر کے لیے بیک وقت میموری مختص رکھنی پڑتی ہے۔
+@README.md/te/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # బైట్ ప్రీఫిక్స్ సూచిక
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` రీడ్ ఎక్కువ, వ్రైట్ తక్కువగా ఉండే రూటింగ్ టేబుల్స్ మరియు సబ్‌స్క్రిప్షన్ టేబుల్స్ కోసం ఇమ్యూటేబుల్ స్నాప్‌షాట్‌ను నిర్మిస్తుంది. ఇది సమీప శాఖలను వరుస నోడ్ అంతరాలలో ఉంచి, కామన్ పాథ్‌ను ఒకసారి మాత్రమే భద్రపరుస్తుంది. క్వెరీ ఒకే పాథ్‌లో మ్యాచ్ చేస్తుంది; మెమరీని అలౌక్‌ చేయదు, క్యారెక్టర్ ఎన్‌కోడింగ్‌పై ఆధారపడదు.
+mam74TXYfvXwZ8xNmyZa9A # ఉపయోగం
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` తక్కువ పొడవు నుంచి ఎక్కువ పొడవు వరకు ప్రీఫిక్స్ బైట్ల సంఖ్యను, విలువల రిఫరెన్స్‌లను తిరిగి ఇస్తుంది. రూటింగ్ ముందుగా అమలులో లేని ఎంట్రీలను తొలగించి, తరువాత చివరి ఎంట్రీని తీసుకుంటుంది. సబ్‌స్క్రిప్షన్ అన్ని మ్యాచ్‌లను నిలుపుకుంటుంది. ఖాళీ ప్రీఫిక్స్ ఏ కీతోనైనా మ్యాచ్ అవుతుంది; పునరావృత ప్రీఫిక్స్‌లకు చివరి విలువను తీసుకుంటారు, ఒకే ప్రీఫిక్స్‌కు చెందిన అనేక సబ్‌స్క్రైబర్‌లను ముందుగా సమూహీకరించాలి.
+9xEH8t3d9rtA5EU-zLL3aQ నిర్మాణ సమయంలో బైట్ల ప్రకారం స్థిరమైన సోర్టింగ్ చేసి, తరువాత కామన్ ప్రీఫిక్స్‌ల ప్రకారం గ్రూప్ చేస్తుంది. క్వెరీ ఒకే శాఖ ఉన్న నోడ్‌ను లేదా అన్ని మొదటి బైట్‌లను కవర్ చేసే నోడ్‌ను ఎదుర్కొంటే నేరుగా లోకేట్ చేస్తుంది; ఇతర నోడ్‌లకు బైనరీ సెర్చ్ ఉపయోగించి, తరువాత మొత్తం లేబుల్‌ను పోల్చుతుంది. శాఖల సంఖ్య ఒక బైట్‌లో సాధ్యమైన విలువల పరిధి వల్ల పరిమితమవుతుంది; క్వెరీ సమయం కీ పొడవుతో లీనియర్‌గా పెరుగుతుంది. అప్‌డేట్‌లకు స్నాప్‌షాట్‌ను మళ్లీ నిర్మించాలి; స్విచ్ సమయంలో కొత్త, పాత ఇండెక్స్‌లతోపాటు బిల్డ్ బఫర్ కోసం కూడా మెమరీని కేటాయించాలి.
+@README.md/nl/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Bytevoorvoegselindex
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` bouwt een onveranderlijk snapshot voor de lees- en schrijftafels (routing- en abonnementstabel) die voornamelijk worden gelezen en zelden worden geschreven. Het plaatst aangrenzende takken in aaneengesloten node-intervallen en bewaart een gemeenschappelijk pad slechts één keer. Een zoekopdracht volgt één pad, zonder geheugen toe te wijzen en zonder afhankelijk te zijn van de tekencodering.
+mam74TXYfvXwZ8xNmyZa9A # Gebruik
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` retourneert, van kort naar lang, het aantal bytes van de voorvoegsels en een referentie naar de waarde. Bij routing worden eerst ongeldige vermeldingen gefilterd en vervolgens het laatste item genomen. Bij abonnementen blijven alle overeenkomsten behouden. Een leeg voorvoegsel komt overeen met elke sleutel; bij herhaalde voorvoegsels wordt de laatste waarde genomen, en meerdere abonnees met hetzelfde voorvoegsel moeten eerst worden gegroepeerd.
+9xEH8t3d9rtA5EU-zLL3aQ Bij het opbouwen wordt eerst stabiel gesorteerd op bytes, waarna wordt gegroepeerd op gemeenschappelijke voorvoegsels. Tijdens een zoekopdracht wordt direct gelokaliseerd bij nodes met één tak of nodes die alle beginbytes dekken; voor overige nodes wordt binaire zoekopdracht gebruikt, gevolgd door een vergelijking van het volledige label. Het aantal takken wordt beperkt door het waardenbereik van één byte, en de uitvoeringstijd neemt lineair toe met de lengte van de te zoeken sleutel. Updates vereisen dat het snapshot opnieuw wordt opgebouwd; tijdens de overschakeling moet tegelijkertijd geheugen worden gereserveerd voor de oude en nieuwe indexen en voor de buildbuffer.
+@README.md/gu/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # બાઇટ પ્રીફિક્સ ઇન્ડેક્સ
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` વાંચન વધુ અને લેખન ઓછું હોય તેવા રૂટિંગ ટેબલ અને સબ્સ્ક્રિપ્શન ટેબલ માટે અપરિવર્તનીય સ્નેપશોટ બનાવે છે. તે સંલગ્ન શાખાઓને સતત નોડ અંતરાલમાં રાખે છે અને સામાન્ય પાથ માત્ર એક નકલ સંગ્રહિત રાખે છે. ક્વેરી એક પાથ પર મેળ ખાય છે, તે મેમરી ફાળવતું નથી અને અક્ષર એન્કોડિંગ પર નિર્ભર નથી.
+mam74TXYfvXwZ8xNmyZa9A # ઉપયોગ
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ટૂંકાથી લાંબા ક્રમમાં પ્રીફિક્સના બાઇટ-સંખ્યા અને મૂલ્યના રેફરન્સ પાછા આપે છે. રૂટિંગ પહેલાં અમાન્ય એન્ટ્રીઓને ફિલ્ટર કરે છે અને પછી છેલ્લી એન્ટ્રી લે છે. સબ્સ્ક્રિપ્શન તમામ મેળ ખાતી એન્ટ્રીઓ જાળવી રાખે છે. ખાલી પ્રીફિક્સ કોઈપણ કી સાથે મેળ ખાય છે, પુનરાવર્તિત પ્રીફિક્સ માટે છેલ્લું મૂલ્ય લેવામાં આવે છે, અને સમાન પ્રીફિક્સ ધરાવતા અનેક સબ્સ્ક્રાઇબર્સને પહેલાં જૂથબદ્ધ કરવું પડે છે.
+9xEH8t3d9rtA5EU-zLL3aQ બનાવતી વખતે બાઇટ અનુસાર સ્થિર ક્રમાં સોર્ટ કરવામાં આવે છે અને ત્યારબાદ સામાન્ય પ્રીફિક્સ અનુસાર જૂથબદ્ધ કરવામાં આવે છે. ક્વેરીને એકલ-શાખાવાળો નોડ અથવા તમામ પ્રથમ બાઇટ આવરી લેતો નોડ મળે તો સીધી જ સ્થાન નક્કી કરવામાં આવે છે, અન્ય નોડ માટે બાઇનરી સર્ચ કરીને પછી સંપૂર્ણ લેબલની તુલના કરવામાં આવે છે. શાખાઓની સંખ્યા એક બાઇટના મૂલ્ય-પરાસથી મર્યાદિત હોય છે અને સમયવપરાશ ક્વેરી કીની લંબાઈ સાથે રેખીય રીતે વધે છે. અપડેટ માટે સ્નેપશોટ ફરીથી બનાવવો પડે છે; સ્વિચિંગ દરમિયાન નવા અને જૂના ઇન્ડેક્સ તથા બિલ્ડ બફર માટે એકસાથે મેમરી આરક્ષિત કરવી પડે છે.
+@README.md/bn/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # বাইট প্রিফিক্স ইনডেক্স
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` বেশি পড়া ও কম লেখার রুটিং টেবিল ও সাবস্ক্রিপশন টেবিলের জন্য অপরিবর্তনীয় স্ন্যাপশট তৈরি করে। এটি পার্শ্ববর্তী শাখাগুলোকে টানা নোড-পরিসরে রাখে এবং কমন পাথ শুধু একবার সংরক্ষণ করে। অনুসন্ধানে একটি পাথ বরাবর মিল খোঁজা হয়; এতে মেমোরি বরাদ্দ হয় না এবং ক্যারেক্টার এনকোডিং-এর ওপর নির্ভরতাও থাকে না।
+mam74TXYfvXwZ8xNmyZa9A # ব্যবহার
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ছোট থেকে বড় ক্রমে প্রিফিক্সের বাইটসংখ্যা ও ভ্যালুর রেফারেন্স ফেরত দেয়। রুটিং প্রথমে অচল এন্ট্রিগুলো বাদ দেয়, তারপর শেষ আইটেমটি নেয়। সাবস্ক্রিপশন সব মিল ধরে রাখে। শূন্য প্রিফিক্স যেকোনো কী-র সঙ্গে মিলে যায়; পুনরাবৃত্ত প্রিফিক্সের ক্ষেত্রে শেষ ভ্যালুটি নেওয়া হয়, এবং একই প্রিফিক্সের একাধিক সাবস্ক্রাইবারকে আগে গ্রুপ করতে হয়।
+9xEH8t3d9rtA5EU-zLL3aQ নির্মাণের সময় প্রথমে বাইট অনুযায়ী স্থিতিশীলভাবে সাজানো হয়, এরপর কমন প্রিফিক্স অনুযায়ী গ্রুপ করা হয়। অনুসন্ধানে একক শাখা বা সব প্রথম বাইটকে কভার করা নোড পাওয়া গেলে সরাসরি অবস্থান নির্ধারণ করা হয়; অন্যান্য নোডে বাইনারি সার্চ ব্যবহার করে তারপর পুরো ট্যাগ তুলনা করা হয়। শাখার সংখ্যা এক বাইটের ভ্যালু-পরিসর দ্বারা সীমিত, আর সময় অনুসন্ধানে ব্যবহৃত কীর দৈর্ঘ্যের সঙ্গে রৈখিকভাবে বৃদ্ধি পায়। আপডেটের জন্য স্ন্যাপশট পুনর্নির্মাণ করতে হয়; সুইচের সময় নতুন ও পুরোনো ইনডেক্স এবং নির্মাণ-বাফারের জন্য একসঙ্গে মেমোরি রিজার্ভ করতে হয়।
+@README.md/pa/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # ਬਾਈਟ ਪ੍ਰੀਫਿਕਸ ਇੰਡੈਕਸ
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ਉਹਨਾਂ ਰੂਟਿੰਗ ਟੇਬਲ ਅਤੇ ਸਬਸਕ੍ਰਿਪਸ਼ਨ ਟੇਬਲ ਲਈ ਅਪਰਿਵਰਤਨੀ ਸਨੈਪਸ਼ਾਟ ਬਣਾਉਂਦਾ ਹੈ ਜਿਨ੍ਹਾਂ ਵਿੱਚ ਪੜ੍ਹਨ ਦਾ ਅਨੁਪਾਤ ਲਿਖਣ ਨਾਲੋਂ ਕਿਤੇ ਵੱਧ ਹੁੰਦਾ ਹੈ। ਇਹ ਨੇੜਲੀਆਂ ਸ਼ਾਖਾਵਾਂ ਨੂੰ ਨੋਡਾਂ ਦੇ ਲਗਾਤਾਰ ਅੰਤਰਾਲਾਂ ਵਿੱਚ ਰੱਖਦਾ ਹੈ ਅਤੇ ਸਾਂਝੇ ਪਥ ਦਾ ਕੇਵਲ ਇੱਕ ਕਾਪੀ ਸੰਭਾਲਦਾ ਹੈ। ਖੋਜ ਇੱਕੇ ਪਥ ਨਾਲ ਮੇਲ ਖਾਂਦੀ ਹੈ, ਕੋਈ ਮੈਮੋਰੀ ਅਲਾਟ ਨਹੀਂ ਕਰਦੀ, ਅਤੇ ਕਿਰਾਵੀ ਕੋਡੀਕਰਨ ਉੱਤੇ ਨਿਰਭਰ ਨਹੀਂ ਰਹਿੰਦੀ।
+mam74TXYfvXwZ8xNmyZa9A # ਵਰਤੋਂ
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ਛੋਟੇ ਤੋਂ ਲੰਮੇ ਕ੍ਰਮ ਵਿੱਚ ਪ੍ਰੀਫਿਕਸ ਦੀ ਬਾਈਟ-ਗਿਣਤੀ ਅਤੇ ਮੁੱਲ ਦਾ ਰੈਫਰੈਂਸ ਵਾਪਸ ਕਰਦਾ ਹੈ। ਰੂਟਿੰਗ ਪਹਿਲਾਂ ਮਿਥਿਆ ਆਈਟਮਾਂ ਨੂੰ ਛਾਣੀ ਮਾਰਦੀ ਹੈ, ਫਿਰ ਆਖਰੀ ਆਈਟਮ ਲੈਂਦੀ ਹੈ। ਸਬਸਕ੍ਰਿਪਸ਼ਨ ਸਾਰੇ ਮੇਲ ਹੋਣ ਵਾਲੇ ਨਤੀਜੇ ਸੰਭਾਲ ਕੇ ਰੱਖਦੀ ਹੈ। ਖਾਲੀ ਪ੍ਰੀਫਿਕਸ ਕਿਸੇ ਵੀ ਕੀ ਨਾਲ ਮੇਲ ਖਾਂਦਾ ਹੈ; ਦੁਹਰਾਏ ਪ੍ਰੀਫਿਕਸ ਲਈ ਆਖਰੀ ਮੁੱਲ ਲਿਆ ਜਾਂਦਾ ਹੈ, ਅਤੇ ਇੱਕੋ ਪ੍ਰੀਫਿਕਸ ਵਾਲੇ ਕਈ ਸਬਸਕ੍ਰਾਈਬਰਾਂ ਨੂੰ ਪਹਿਲਾਂ ਸਮੂਹਬੱਧ ਕਰਨਾ ਪੈਂਦਾ ਹੈ।
+9xEH8t3d9rtA5EU-zLL3aQ ਨਿਰਮਾਣ ਸਮੇਂ ਬਾਈਟਾਂ ਅਨੁਸਾਰ ਸਥਿਰ ਕ੍ਰਮ ਵਿੱਚ ਸੋਰਟ ਕੀਤਾ ਜਾਂਦਾ ਹੈ, ਫਿਰ ਸਾਂਝੇ ਪ੍ਰੀਫਿਕਸ ਅਨੁਸਾਰ ਸਮੂਹਬੱਧ ਕੀਤਾ ਜਾਂਦਾ ਹੈ। ਖੋਜ ਦੌਰਾਨ ਜੇ ਕਿਸੇ ਨੋਡ ਵਿੱਚ ਸਿਰਫ਼ ਇੱਕ ਸ਼ਾਖਾ ਹੋਵੇ ਜਾਂ ਉਹ ਸਾਰੇ ਸ਼ੁਰੂਆਤੀ ਬਾਈਟਾਂ ਨੂੰ ਕਵਰ ਕਰਦਾ ਹੋਵੇ, ਤਾਂ ਸਿੱਧਾ ਸਥਾਨ ਪਛਾਣਿਆ ਜਾਂਦਾ ਹੈ; ਬਾਕੀ ਨੋਡਾਂ ਲਈ ਬਾਈਨਰੀ ਖੋਜ ਕਰਕੇ ਪੂਰੇ ਲੇਬਲ ਦੀ ਤੁਲਨਾ ਕੀਤੀ ਜਾਂਦੀ ਹੈ। ਸ਼ਾਖਾਵਾਂ ਦੀ ਗਿਣਤੀ ਇੱਕ ਬਾਈਟ ਦੇ ਮੁੱਲ-ਕ੍ਰਮ ਰੇਂਜ ਨਾਲ ਸੀਮਿਤ ਹੁੰਦੀ ਹੈ ਅਤੇ ਸਮਾਂ ਖੋਜ ਕੀ ਦੀ ਲੰਬਾਈ ਨਾਲ ਰੇਖੀ ਤਰ੍ਹਾਂ ਵਧਦਾ ਹੈ। ਅਪਡੇਟ ਕਰਨ ਉੱਤੇ ਸਨੈਪਸ਼ਾਟ ਮੁੜ ਬਣਾਉਣਾ ਪੈਂਦਾ ਹੈ; ਸਵਿੱਚ ਦੌਰਾਨ ਪੁਰਾਣੇ ਅਤੇ ਨਵੇਂ ਦੋਵਾਂ ਇੰਡੈਕਸਾਂ ਅਤੇ ਨਿਰਮਾਣ ਬਫ਼ਰ ਲਈ ਇੱਕੋ ਸਮੇਂ ਮੈਮੋਰੀ ਰਿਜ਼ਰਵ ਕਰਨੀ ਪੈਂਦੀ ਹੈ।
+@README.md/fi/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Tavuetuliitteen indeksi
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` rakentaa muuttumattomia tilannekuvia reititys- ja tilaustaulukoille, joissa lukuja on enemmän kuin kirjoituksia. Se sijoittaa vierekkäiset haarat peräkkäisiksi solmuväleiksi ja tallentaa yhteiset polut vain kerran. Haku osuu yhtä polkua pitkin eikä varaa muistia eikä ole riippuvainen merkkikoodauksesta.
+mam74TXYfvXwZ8xNmyZa9A # Käyttö
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` palauttaa etuliitteiden tavumäärät ja viittaukset arvoihin lyhyestä pitkään. Reititys suodattaa ensin vanhentuneet merkinnät ja ottaa sitten viimeisen. Tilaus säilyttää kaikki osumat. Tyhjä etuliite osuu mihin tahansa avaimeen, toistuvasta etuliitteestä otetaan viimeinen arvo, ja saman etuliitteen useat tilaajat on ryhmiteltävä ensin.
+9xEH8t3d9rtA5EU-zLL3aQ Rakennettaessa lajitellaan stabiilisti tavujen mukaan ja ryhmitellään sitten yhteisten etuliitteiden mukaan. Haku paikantaa suoraan, kun solmussa on yksi haara tai se kattaa kaikki ensimmäiset tavut; muissa solmuissa käytetään binäärihakua ja verrataan sitten koko tunnusta. Haarojen määrää rajoittaa yhden tavun arvoalue, ja aika kasvaa lineaarisesti hakukohdisteen pituuden mukana. Päivitys vaatii tilannekuvan uudelleenrakentamisen, ja vaihdon aikana on varattava muistia yhtä aikaa uudelle ja vanhalle indeksille sekä rakennuspuskurille.
+@README.md/es/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Índice de prefijos de bytes
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` construye instantáneas inmutables para tablas de enrutamiento y suscripciones de tipo lectura intensiva. Coloca las ramas adyacentes en intervalos de nodos contiguos y guarda una única copia de cada ruta común. Las consultas coinciden a lo largo de una sola ruta, sin asignar memoria ni depender de la codificación de caracteres.
+mam74TXYfvXwZ8xNmyZa9A # Uso
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` devuelve, de menor a mayor longitud, el número de bytes del prefijo y una referencia al valor. El enrutamiento primero filtra las entradas caducadas y luego toma el último elemento. Las suscripciones conservan todas las coincidencias. Un prefijo vacío coincide con cualquier clave; si hay prefijos duplicados, se toma el último valor, y los suscriptores que comparten el mismo prefijo deben agruparse previamente.
+9xEH8t3d9rtA5EU-zLL3aQ Durante la construcción, se ordena de forma estable por bytes y luego se agrupa por prefijos comunes. Al consultar, si se encuentra una rama única o un nodo que abarca todos los primeros bytes, se localiza directamente; en los demás nodos se emplea búsqueda binaria y luego se compara la etiqueta completa. El número de ramas está limitado por el rango de valores de un solo byte, y el tiempo de ejecución crece linealmente con la longitud de la clave de consulta. Las actualizaciones requieren reconstruir la instantánea; durante la transición, es necesario reservar memoria simultáneamente para los índices antiguo y nuevo, así como para el búfer de construcción.
+@README.md/tr/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Bayt Önek Dizini
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex`, çok okunan az yazılan yönlendirme tabloları ve abonelik tabloları için değiştirilemez anlık görüntüler oluşturur. Bitişik dalları ardışık düğüm aralıklarında tutar; ortak yollar yalnızca bir kez saklanır. Sorgulama tek bir yol boyunca eşleştirme yapar, bellek tahsis etmez ve karakter kodlamasına bağlı değildir.
+mam74TXYfvXwZ8xNmyZa9A # Kullanım
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching`, kısa olandan uzuna doğru öneklerin bayt sayısını ve değer referanslarını döndürür. Yönlendirme önce geçersiz girdileri filtreler, ardından son öğeyi alır. Abonelikler tüm eşleşmeleri korur. Boş önek herhangi bir anahtarla eşleşir; tekrarlayan öneklerde son değer alınır ve aynı öneke sahip birden fazla abone öncelikle gruplandırılmalıdır.
+9xEH8t3d9rtA5EU-zLL3aQ Oluşturma sırasında baytlara göre kararlı bir sıralama yapılır, ardından ortak öneklere göre gruplandırılır. Sorgulama, tek dallı düğümlere veya tüm başlangıç baytlarını kapsayan düğümlere doğrudan erişir; diğer düğümlerde ikili arama kullanılır ve ardından tüm etiketler karşılaştırılır. Dal sayısı, tek bir baytın alabileceği değer aralığıyla sınırlıdır ve işlem süresi sorgulanan anahtarın uzunluğuyla doğrusal olarak artar. Güncellemeler anlık görüntünün yeniden oluşturulmasını gerektirir; geçiş sırasında hem eski hem de yeni dizinler ile oluşturma arabelleği için aynı anda bellek ayrılmalıdır.
+@README.md/de/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Byte-Präfix-Index
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` baut unveränderliche Snapshots für Routing- und Abonnementtabellen mit hohem Lese- und geringem Schreibanteil. Benachbarte Zweige werden in zusammenhängenden Knotenbereichen angelegt; gemeinsame Pfade werden nur einmal gespeichert. Abfragen erfolgen entlang eines einzelnen Pfades, ohne Speicherzuweisung und unabhängig von der Zeichencodierung.
+mam74TXYfvXwZ8xNmyZa9A # Verwendung
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` liefert die Byteanzahl der Präfixe und Verweise auf die Werte in aufsteigender Reihenfolge der Präfixlänge. Beim Routing werden zunächst ungültige Einträge herausgefiltert, dann wird der letzte Eintrag entnommen. Abonnementabfragen behalten alle Treffer bei. Ein leeres Präfix passt zu jedem Schlüssel; bei sich wiederholenden Präfixen gilt der jeweils letzte Wert. Mehrere Abonnenten mit demselben Präfix müssen vorab gruppiert werden.
+9xEH8t3d9rtA5EU-zLL3aQ Beim Aufbau wird eine stabile Bytesortierung durchgeführt, anschließend erfolgt eine Gruppierung nach gemeinsamen Präfixen. Treffen Abfragen auf einen Einzelzweig oder einen Knoten, der alle Anfangsbytes abdeckt, wird direkt positioniert; ansonsten wird eine binäre Suche angewandt, gefolgt vom Vergleich des gesamten Kennzeichnungstextes. Die Zweiganzahl ist durch den Wertebereich eines einzelnen Bytes begrenzt; die Laufzeit wächst linear mit der Länge des Abfrageschlüssels. Aktualisierungen erfordern den Neuaufbau des Snapshots. Während des Wechsels ist Speicher für alten und neuen Index sowie für den Aufbaupuffer zugleich vorzubestellen.
+@README.md/ga/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Innéacs Réimíse Byteanna
+nHHg8bvCfHvDSF7v0la3oA Cruthaíonn `PrefixIndex` snás neamhathraitheach do tháblaí rúta agus do tháblaí foinschlón a léitear go minic agus a scríobhtar go hannamh. Cuirtear gaileanna comharsanacha i mbaile nód comhleanúnach, agus ní choinnítear ach aon leagan amháin de bhealach comhchoiteann. Meaitseálann cuardach ar bhéal amháin, gan chuimhne a leithdháileadh, gan brath ar chódú carachtar.
+mam74TXYfvXwZ8xNmyZa9A # Úsáid
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ Thugann `matching` ar ais, ón gceann is giorra go dtí an ceann is faide, líon byteanna gach réimíse agus tagairt don luach. Scaoileann an rúta isteach neamhbhalbhair ar dtús, ansin roghnaíonn sé an t-iontráil dheireanach. Coinníonn an foinschlóin gach meaitseáil. Meaitseálann réimís folamh aon eochair; má athfheiceann réimís, roghnaítear an luach deireanach, agus caithfear foinsclóin iolra leis an réimís chéanna a ghrúpáil ar dtús.
+9xEH8t3d9rtA5EU-zLL3aQ Le linn an tógála, déantar ordú cobhsaí de réir byteanna, agus ansin déantar grúpáil de réir réimíse chomhchoitinn. Nuair a bhuaileann cuardach le nód a bhfuil gaol amháin aige nó a chlúdaíonn gach byte tosaigh, aimsítear an suíomh go díreach; i gcás nód eile, úsáidtear cuardach dhépháirteach agus déantar comparáid ar an lipéad iomlán. Tá líon na n-gael teoranta ag raon luachanna aon bheart byte, agus fásann an t-am go líneach le fad eochair an chuardaigh. Chun nuashonrú a dhéanamh, caithfear an snás a aththógáil; le linn an t-athraithe, caithfear cuimhne a choinneáil ar fáil don innéacs sean, don innéacs nua agus don bhufair tógála ar an am céanna.
+@README.md/no/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Byteprefiksindeks
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` bygger uforanderlige øyeblikksbilder for rute- og abonnementstabeller med mange lesinger og få skrivinger. Den plasserer tilstøtende grener i sammenhengende nodeintervaller og lagrer felles stier bare én gang. Søk matcher langs én enkelt sti, allokerer ikke minne og er ikke avhengig av tegnkoding.
+mam74TXYfvXwZ8xNmyZa9A # Bruk
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` returnerer antallet byte i prefikset og referanser til verdiene, fra kort til lang. Ruter filtrerer først ut ugyldige oppføringer og tar deretter den siste. Abonnementer beholder alle treff. Et tomt prefiks matcher enhver nøkkel, ved gjentatte prefikser tas den siste verdien, og flere abonnenter med samme prefiks må grupperes først.
+9xEH8t3d9rtA5EU-zLL3aQ Ved oppbygging sorteres dataene stabilt etter byte, og deretter grupperes de etter felles prefikser. Når et søk treffer en node med én grein eller en node som dekker alle førstebyte, lokaliseres den direkte; andre noder bruker binærsøk, og deretter sammenlignes hele etiketten. Antallet grener begrenses av verdiområdet til én byte, og tidsbruken vokser lineært med lengden på søkenøkkelen. Oppdateringer krever at øyeblikksbildet bygges på nytt; under byttet må det reserveres minne til både den nye og den gamle indeksen samt til byggebuffere.
+@README.md/mr/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # बाइट उपसर्ग निर्देशांक
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` हा वाचन-प्रधान व लेखन-कम असलेल्या रूटिंग तालिका आणि सब्सक्रिप्शन तालिकांसाठी अपरिवर्तनीय स्नॅपशॉट तयार करतो. तो जवळजवळ असलेल्या शाखा सलग नोड अंतराळात ठेवतो आणि सामायिक मार्गांची केवळ एक प्रत संग्रहित करतो. शोध एकाच मार्गावर मॅचिंग करतो; त्यासाठी मेमरी वाटप करायची गरज नाही आणि वर्ण एन्कोडिंगवर अवलंबून राहावे लागत नाही.
+mam74TXYfvXwZ8xNmyZa9A # वापर
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` हे छोट्यापासून मोठ्या क्रमाने उपसर्गाच्या बाइट संख्या आणि मूल्यांचे संदर्भ परत करते. रूटिंगमध्ये प्रथम अवैध प्रविष्ट्या गाळल्या जातात आणि नंतर शेवटची प्रविष्टी घेतली जाते. सब्सक्रिप्शनमध्ये सर्व मॅचिंग प्रविष्ट्या जतन केल्या जातात. रिकामा उपसर्ग कोणत्याही कीशी मॅच होतो; पुनरावृत्त उपसर्गांपैकी शेवटचे मूल्य घेतले जाते आणि समान उपसर्ग असलेल्या अनेक सब्सक्राइबर्सना प्रथम गटबद्ध करणे आवश्यक असते.
+9xEH8t3d9rtA5EU-zLL3aQ निर्मितीच्या वेळी बाइटनुसार स्थिर क्रमांकन केले जाते आणि त्यानंतर सामायिक उपसर्गानुसार गटबद्ध केले जाते. शोधादरम्यान एकल-शाखा असलेला किंवा सर्व प्रारंभिक बाइट्स व्यापणारा नोड आढळल्यास थेट स्थान निश्चित केले जाते; इतर नोड्ससाठी द्विभाज शोध वापरून पूर्ण टॅगची तुलना केली जाते. शाखांची संख्या एका बाइटच्या मूल्य-परासाने मर्यादित असते आणि वेळव्यय शोध कीच्या लांबीसोबत रेषीय प्रमाणात वाढतो. अद्यतनांसाठी स्नॅपशॉट पुन्हा तयार करणे आवश्यक असते; स्विचिंगदरम्यान नवीन आणि जुन्या दोन्ही निर्देशांकांसाठी तसेच निर्मिती बफरसाठी एकत्रितपणे मेमरी राखून ठेवावी लागते.
+@README.md/kn/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # ಬೈಟ್ ಪೂರ್ವಪ್ರತ್ಯಯ ಸೂಚ್ಯಂಕ
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ಓದು ಹೆಚ್ಚು, ಬರಹ ಕಡಿಮೆ ಇರುವ ರೂಟಿಂಗ್ ಕೋಷ್ಟಕ ಮತ್ತು ಸಬ್ಸ್ಕ್ರಿಪ್ಷನ್ ಕೋಷ್ಟಕಗಳಿಗೆ ಅಚಲ ಸ್ನ್ಯಾಪ್‌ಶಾಟ್‌ಗಳನ್ನು ನಿರ್ಮಿಸುತ್ತದೆ. ಇದು ಪಕ್ಕದ ಶಾಖೆಗಳನ್ನು ಸತತ ನೋಡ್ ವ್ಯಾಪ್ತಿಗಳಲ್ಲಿ ಇಡುತ್ತದೆ; ಸಾಮಾನ್ಯ ಮಾರ್ಗವನ್ನು ಒಂದೇ ಒಂದು ಬಾರಿ ಸಂಗ್ರಹಿಸಿಡಲಾಗುತ್ತದೆ. ಹುಡುಕಾಟವು ಒಂದೇ ಮಾರ್ಗದಲ್ಲಿ ಹೊಂದಿಕೆಯಾಗುತ್ತದೆ, ಮೆಮೊರಿ ಹಂಚಿಕೆ ಇಲ್ಲ, ಅಕ್ಷರ ಎನ್‌ಕೋಡಿಂಗ್‌ಗೆ ಅವಲಂಬನೆ ಇಲ್ಲ.
+mam74TXYfvXwZ8xNmyZa9A # ಬಳಕೆ
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ಅಲ್ಪದಿಂದ ದೀರ್ಘಕ್ರಮದಲ್ಲಿ ಪೂರ್ವಪ್ರತ್ಯಯದ ಬೈಟ್ ಸಂಖ್ಯೆ ಮತ್ತು ಮೌಲ್ಯದ ಉಲ್ಲೇಖಗಳನ್ನು ಹಿಂತಿರುಗಿಸುತ್ತದೆ. ರೂಟಿಂಗ್‌ನಲ್ಲಿ ಮೊದಲು ಅಮಾನ್ಯವಾದ ಪ್ರವೇಶಗಳನ್ನು ತೆಗೆದುಹಾಕಿ, ನಂತರ ಕೊನೆಯ ಪ್ರವೇಶವನ್ನು ತೆಗೆದುಕೊಳ್ಳಲಾಗುತ್ತದೆ. ಸಬ್ಸ್ಕ್ರಿಪ್ಷನ್‌ನಲ್ಲಿ ಹೊಂದುವ ಎಲ್ಲ ಪ್ರವೇಶಗಳನ್ನು ಉಳಿಸಲಾಗುತ್ತದೆ. ಖಾಲಿ ಪೂರ್ವಪ್ರತ್ಯಯವು ಯಾವುದೇ ಕೀಯೊಂದಿಗೆ ಹೊಂದಿಕೆಯಾಗುತ್ತದೆ; ಪುನರಾವರ್ತಿತ ಪೂರ್ವಪ್ರತ್ಯಯಗಳಲ್ಲಿ ಕೊನೆಯ ಮೌಲ್ಯವನ್ನು ತೆಗೆದುಕೊಳ್ಳಲಾಗುತ್ತದೆ; ಒಂದೇ ಪೂರ್ವಪ್ರತ್ಯಯದ ಹಲವು ಸಬ್ಸ್ಕ್ರೈಬರ್‌ಗಳನ್ನು ಮೊದಲು ಗುಂಪುಗೊಳಿಸಬೇಕು.
+9xEH8t3d9rtA5EU-zLL3aQ ನಿರ್ಮಾಣದ ಸಮಯದಲ್ಲಿ ಮೊದಲು ಬೈಟ್ ಆಧಾರದಲ್ಲಿ ಸ್ಥಿರ ಕ್ರಮದಲ್ಲಿ ವ್ಯವಸ್ಥೆಗೊಳಿಸಿ, ನಂತರ ಸಾಮಾನ್ಯ ಪೂರ್ವಪ್ರತ್ಯಯಗಳ ಪ್ರಕಾರ ಗುಂಪುಗೊಳಿಸಲಾಗುತ್ತದೆ. ಹುಡುಕಾಟವು ಏಕ-ಶಾಖೆ ನೋಡ್ ಅಥವಾ ಎಲ್ಲ ಮೊದಲ ಬೈಟ್‌ಗಳನ್ನೂ ಒಳಗೊಂಡಿರುವ ನೋಡ್‌ನ್ನು ಎದುರಿಸಿದಾಗ ನೇರವಾಗಿ ಸ್ಥಾನ ನಿರ್ಧರಿಸಲಾಗುತ್ತದೆ; ಇತರ ನೋಡ್‌ಗಳಲ್ಲಿ ದ್ವಿಮಾನ ಹುಡುಕಾಟ ಬಳಸಿ, ನಂತರ ಸಂಪೂರ್ಣ ಟ್ಯಾಗ್ ಅನ್ನು ಹೋಲಿಸಲಾಗುತ್ತದೆ. ಶಾಖೆಗಳ ಸಂಖ್ಯೆ ಒಂದು ಬೈಟ್‌ನ ಮೌಲ್ಯ ವ್ಯಾಪ್ತಿಯಿಂದ ನಿರ್ಬಂಧಿತವಾಗಿದ್ದು, ಸಮಯವು ಹುಡುಕಾಟ ಕೀಯಿನ ಉದ್ದದೊಂದಿಗೆ ರೇಖೀಯವಾಗಿ ಹೆಚ್ಚುತ್ತದೆ. ನವೀಕರಣಕ್ಕೆ ಸ್ನ್ಯಾಪ್‌ಶಾಟ್ ಅನ್ನು ಮರುನಿರ್ಮಿಸಬೇಕಾಗುತ್ತದೆ; ಸ್ವಿಚ್‌ನ ಸಮಯದಲ್ಲಿ ಹೊಸ ಮತ್ತು ಹಳೆಯ ಸೂಚ್ಯಂಕಗಳಿಗೆ ಹಾಗೂ ನಿರ್ಮಾಣ ಬಫರ್‌ಗೆ ಒಟ್ಟಿಗೆ ಮೆಮೊರಿ ಮೀಸಲಿಡಬೇಕು.
+@README.md/hu/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Bájtos prefixindex
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` olvasásközpontú, kevés írást igénylő útválasztási és előfizetési táblákhoz nem módosítható pillanatképeket épít. A szomszédos ágakat folyamatos csomópontintervallumokba csoportosítja, a közös útvonalból pedig csak egy példányt tárol. A lekérdezés egyetlen útvonal mentén történő illesztéssel működik, nem foglal memóriát, és nem függ a karakterkódolástól.
+mam74TXYfvXwZ8xNmyZa9A # Használat
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` a rövidebbtől a hosszabbig haladva adja vissza a prefix bájtjainak számát és az értékekre mutató hivatkozásokat. Az útválasztás először kiszűri a hatálytalan bejegyzéseket, majd az utolsó elemet veszi. Az előfizetés minden illeszkedőt megtart. Az üres prefix bármely kulccsal illeszkedik, ismétlődő prefix esetén az utolsó érték érvényesül, az azonos prefixhez tartozó több előfizetőt pedig előbb csoportosítani kell.
+9xEH8t3d9rtA5EU-zLL3aQ Az összeállítás során először bájt szerint stabilan rendezik az elemeket, majd közös prefixek szerint csoportosítják. Lekérdezéskor az egyetlen ágú vagy az összes első bájtot lefedő csomópontoknál közvetlenül meghatározható a hely; a többi csomópontnál bináris keresést alkalmaznak, majd az entire címkét összehasonlítják. Az ágak száma az egy bájt értéktartományával korlátozott, a futásidő pedig lineárisan nő a lekérdezési kulcs hosszával. A frissítéshez újra fel kell építeni a pillanatképet; a váltás idején egyszerre kell memóriát biztosítani az új és a régi indexhez, valamint az összeállítási pufferhez is.
+@README.md/fr/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indice des préfixes d'octets
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` construit des instantanés immuables pour les tables de routage et d'abonnement, optimisées pour des lectures fréquentes et des écritures rares. Il place les branches adjacentes dans des intervalles de nœuds contigus et ne conserve qu'une seule copie des chemins communs. Les requêtes suivent un seul chemin pour la correspondance, sans allouer de mémoire ni dépendre de l'encodage des caractères.
+mam74TXYfvXwZ8xNmyZa9A # Utilisation
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` renvoie, du plus court au plus long, la longueur en octets du préfixe ainsi qu'une référence à la valeur. Pour le routage, les entrées expirées sont d'abord filtrées, puis le dernier élément est sélectionné. L'abonnement conserve toutes les correspondances. Un préfixe vide correspond à n'importe quelle clé ; en cas de préfixes dupliqués, seule la dernière valeur est retenue ; les abonnés partageant le même préfixe doivent d'abord être regroupés.
+9xEH8t3d9rtA5EU-zLL3aQ Lors de la construction, les éléments sont triés de manière stable par octet, puis regroupés par préfixe commun. Lors d'une requête, un nœud à branche unique ou couvrant tous les premiers octets permet une localisation directe ; pour les autres nœuds, une recherche binaire est effectuée, suivie d'une comparaison de l'étiquette entière. Le nombre de branches est limité par la plage de valeurs d'un seul octet, et le temps d'exécution croît linéairement avec la longueur de la clé recherchée. Les mises à jour nécessitent de reconstruire l'instantané ; pendant la commutation, il faut réserver de la mémoire simultanément pour les anciens et nouveaux index ainsi que pour le tampon de construction.
+@README.md/vi/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Chỉ mục tiền tố byte
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` tạo các bản chụp bất biến cho bảng định tuyến và bảng đăng ký có nhiều lượt đọc hơn lượt ghi. Nó đặt các nhánh liền kề vào các khoảng nút liên tục, và chỉ lưu trữ một bản duy nhất cho các đường dùng chung. Truy vấn khớp theo một đường duy nhất, không cấp phát bộ nhớ và không phụ thuộc vào mã hóa ký tự.
+mam74TXYfvXwZ8xNmyZa9A # Cách sử dụng
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` trả về số byte của tiền tố và tham chiếu đến giá trị theo thứ tự từ ngắn đến dài. Bảng định tuyến lọc bỏ các mục đã hết hạn trước, sau đó lấy mục cuối cùng. Bảng đăng ký giữ lại tất cả các kết quả khớp. Tiền tố rỗng khớp với bất kỳ khóa nào, tiền tố lặp lại sẽ lấy giá trị cuối cùng, và nhiều người đăng ký có cùng tiền tố cần được nhóm lại trước.
+9xEH8t3d9rtA5EU-zLL3aQ Lúc xây dựng, các mục được sắp xếp ổn định theo byte, sau đó được nhóm theo tiền tố dùng chung. Khi truy vấn gặp nút chỉ có một nhánh hoặc nút bao phủ toàn bộ byte đầu tiên, nó sẽ định vị trực tiếp; các nút khác sử dụng tìm kiếm nhị phân, sau đó so sánh toàn bộ nhãn. Số nhánh bị giới hạn bởi phạm vi giá trị của một byte, và thời gian thực hiện tăng tuyến tính theo độ dài của khóa truy vấn. Việc cập nhật đòi hỏi phải xây dựng lại bản chụp, và trong quá trình chuyển đổi cần cấp phát bộ nhớ đồng thời cho cả chỉ mục cũ, chỉ mục mới và vùng đệm xây dựng.
+@README.md/lo/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # ດັດຊະນີບັດນຳໜ້າ
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ສ້າງ snapshot ແບບບໍ່ປ່ຽນແປງສຳລັບຕາຕະລາງການສົ່ງຕໍ່ ແລະ ຕາຕະລາງການສັບສິນທີ່ອ່ານຫຼາຍກວ່າຂຽນ. ມັນຈັດເອົາສາຂາທີ່ຢູ່ຕິດກັນໄວ້ໃນຊ່ວງໂນດທີ່ຕໍ່ເນື່ອງກັນ, ແລະ ເສັ້ນທາງທີ່ໃຊ້ຮ່ວມກັນຈະເກັບຮັກສາໄວ້ພຽງຊຸດດຽວ. ການຄົ້ນຫາຈະກົງກັບເສັ້ນທາງດຽວ, ບໍ່ຈັດສັນໜ່ວຍຄວາມຈຳ, ແລະ ບໍ່ຂຶ້ນກັບການເຂົ້າລະຫັດອັກສອນ.
+mam74TXYfvXwZ8xNmyZa9A # ວິທີໃຊ້ງານ
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ສະໜອງຈຳນວນບັດຂອງບັດນຳໜ້າ ແລະ ຄ່າອ້າງອີງຂອງມັນຕາມລຳດັບຈາກສັ້ນໄປຍາວ. ຕາຕະລາງການສົ່ງຕໍ່ຈະຄັດຕອນຂໍ້ມູນທີ່ໝົດອາຍຸອອກກ່ອນ ແລ້ວຈຶ່ງເອົາຂໍ້ມູນຕົວສຸດທ້າຍ. ການສັບສິນຈະຮັກສາຂໍ້ມູນທີ່ກົງກັນທັງໝົດໄວ້. ບັດນຳໜ້າທີ່ເປັນໜ້າວ່າງຈະກົງກັບທຸກກີ, ຖ້າມີບັດນຳໜ້າຊ້ຳກັນຈະເອົາຄ່າສຸດທ້າຍ, ແລະ ຜູ້ສັບສິນຫຼາຍຄົນທີ່ໃຊ້ບັດນຳໜ້າດຽວກັນຈະຕ້ອງຖືກຈັດກຸ່ມກ່ອນ.
+9xEH8t3d9rtA5EU-zLL3aQ ຕອນສ້າງຈະຈັດລຽງຕາມບັດຢ່າງໝັ້ນຄົງກ່ອນ ແລ້ວຈຶ່ງຈັດກຸ່ມຕາມບັດນຳໜ້າທີ່ໃຊ້ຮ່ວມກັນ. ເມື່ອຄົ້ນຫາພົບໂນດທີ່ມີພຽງສາຂາດຽວ ຫຼື ກວມເອົາບັດທຳອິດທັງໝົດ ກໍຈະກຳນົດຕຳແໜ່ງໄດ້ໂດຍກົງ; ສຳລັບໂນດອື່ນໆຈະໃຊ້ການຄົ້ນຫາແບບເບື້ອງຄູ່ ແລ້ວຈຶ່ງທຽບທຽບປ້າຍກຳກັບທັງໝົດ. ຈຳນວນສາຂາຖືກຈຳກັດໂດຍຊ່ວງຄ່າຂອງບັດດຽວ, ແລະ ເວລາທີ່ໃຊ້ຈະເພີ່ມຂຶ້ນເປັນເສັ້ນຊື່ຕາມຄວາມຍາວຂອງກີທີ່ຄົ້ນຫາ. ການອັບເດດຈຳເປັນຕ້ອງສ້າງ snapshot ໃໝ່, ໃນຊ່ວງປ່ຽນຜ່ານຈະຕ້ອງຈັດສັນໜ່ວຍຄວາມຈຳພ້ອມກັນທັງສຳລັບດັດຊະນີເກົ່າ, ດັດຊະນີໃໝ່ ແລະ ບັບເຟີສ້າງຂໍ້ມູນ.
+@README.md/ms/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indeks awalan bait
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` membina petikan tak berubah bagi jadual penghalaan dan langganan yang lebih banyak dibaca daripada ditulis. Ia meletakkan cabang bersebelahan dalam selang nod berterusan, dan hanya menyimpan satu salinan laluan sepunya. Pencarian padan mengikut satu laluan tanpa memperuntukkan memori atau bergantung pada pengekodan aksara.
+mam74TXYfvXwZ8xNmyZa9A # Penggunaan
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` mengembalikan bilangan bait awalan dan rujukan kepada nilai, dari yang terpendek ke yang terpanjang. Penghalaan menapis entri lapuk dahulu, kemudian mengambil entri terakhir. Langganan mengekalkan semua padanan. Awalan kosong memadankan sebarang kunci; jika awalan berulang, nilai terakhir yang diambil; pelanggan yang berkongsi awalan yang sama perlu dikelompokkan dahulu.
+9xEH8t3d9rtA5EU-zLL3aQ Semasa pembinaan, ia disusun secara stabil mengikut bait, kemudian dikelompokkan mengikut awalan sepunya. Apabila pencarian menemui nod bercabang tunggal atau nod yang meliputi semua bait pertama, ia terus menentukan kedudukan; nod lain menggunakan carian dwipartit, diikuti perbandingan keseluruhan label. Bilangan cabang dihadkan oleh julat nilai satu bait, dan masa yang diambil meningkat secara linear mengikut panjang kunci carian. Kemas kini memerlukan pembinaan semula petikan; semasa peralihan, memori perlu diperuntukkan serentak untuk indeks lama dan baharu serta penimbal pembinaan.
+@README.md/fa/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # نمایهٔ پیش‌وند بایتی
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` برای جداول مسیریابی و اشتراک‌گذاری که عمدتاً خواندن در آن‌ها بیشتر از نوشتن است، یک اسنپ‌شات تغییرناپذیر می‌سازد. شاخه‌های مجاور را در بازه‌های پیوستهٔ گره‌ها قرار می‌دهد و مسیرهای مشترک را تنها یک‌بار ذخیره می‌کند. جست‌وجو در امتداد یک مسیر انجام می‌شود، بدون تخصیص حافظه و بدون وابستگی به کدگذاری کاراکتر.
+mam74TXYfvXwZ8xNmyZa9A # نحوهٔ استفاده
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` تعداد بایت‌های پیش‌وند و مرجع مقدار را از کوتاه‌ترین به بلندترین ترتیب برمی‌گرداند. مسیریابی ابتدا موارد منقضی‌شده را فیلتر می‌کند و سپس آخرین مورد را برمی‌گزیند. اشتراک‌گذاری تمام موارد مطابقت‌یافته را نگه می‌دارد. پیش‌وند خالی با هر کلیدی مطابقت دارد؛ در صورت تکرار پیش‌وند، آخرین مقدار انتخاب می‌شود و چندین مشترک با پیش‌وند یکسان باید ابتدا گروه‌بندی شوند.
+9xEH8t3d9rtA5EU-zLL3aQ هنگام ساخت، داده‌ها ابتدا بر اساس بایت به‌صورت پایدار مرتب می‌شوند و سپس بر اساس پیش‌وندهای مشترک گروه‌بندی می‌گردند. در جست‌وجو، اگر گره تنها یک شاخه داشته باشد یا تمام بایت‌های آغازین را پوشش دهد، مستقیماً موقعیت موردنظر تعیین می‌شود؛ در سایر گره‌ها از جست‌وجوی دودویی استفاده می‌شود و سپس کل برچسب مقایسه می‌گردد. تعداد شاخه‌ها به محدودهٔ مقادیر یک بایت محدود است و زمان اجرا به‌صورت خطی با طول کلید جست‌وجو افزایش می‌یابد. به‌روزرسانی مستلزم بازسازی اسنپ‌شات است و در دورهٔ تعویض، باید برای نمایه‌های قدیم و جدید و همچنین بافر ساخت، هم‌زمان حافظه رزرو شود.
+@README.md/ug/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # بايت ئالدى قوشۇمچە كۆرسەتكۈچى
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` ئوقۇش كۆپ، يېزىش ئاز بولغان مارۇت كېسەكلىرى ۋە ئەگىشىش كېسەكلىرى ئۈچۈن ئۆزگەرمەس سنىپك قۇرىدۇ. ئۇ قوشنا شۆبىلەرنى ئۇدا تۈگۈن ئارىلىقىغا يەرلەشتۈرۈپ، ئورتاق يوللارنى پەقەت بىر قېتىم ساقلايدۇ. ئىزدەش بىر يول بويىچە ماسلاشتۇرىلىدۇ، خاتىرە بۆلۈنمەيدۇ، ھەرپ كودىغا تايانمايدۇ.
+mam74TXYfvXwZ8xNmyZa9A # ئىشلىتىش ئۇسۇلى
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` قىسقىدىن ئۇزۇنغا قاراپ ئالدى قوشۇمچىنىڭ بايت سانى ۋە قىممەتنىڭ ھەسسىلىرىنى قايتۇرىدۇ. مارۇت ئالدى بىلەن ۋاقتى ئۆتكەن تۈرلەرنى سۈزۈپ، ئاندىن ئەڭ ئاخىرقى تۈرنى ئالىدۇ. ئەگىشىش ماس كەلگەن بارلىق تۈرلەرنى ساقلايدۇ. بوش ئالدى قوشۇمچە ھەرقانداق ئاچقۇچقا ماس كېلىدۇ؛ تەكرارلانغان ئالدى قوشۇمچىلاردا ئەڭ ئاخىرقى قىممەت ئېلىنىدۇ؛ ئوخشاش ئالدى قوشۇمچىغا ئىگە كۆپ ئەگىشىشچىلار بولسا ئالدى بىلەن گۇرۇپپىلىنىشى كېرەك.
+9xEH8t3d9rtA5EU-zLL3aQ قۇرۇلغاندا ئالدى بىلەن بايت بويىچە مۇقىم تەرتىپكە سېلىنىدۇ، ئاندىن ئورتاق ئالدى قوشۇمچىلار بويىچە گۇرۇپپىلىنىدۇ. ئىزدەشتە بىر شۆبىلىك ياكى بارلىق بىرىنچى بايتلارنى قاپلايدىغان تۈگۈنگە يەتكەندە بىۋاسىتە ئورۇنلاشتۇرۇلىدۇ؛ باشقا تۈگۈنلەردە ئىككىلىك ئىزدەش ئىشلىتىلىپ، ئاندىن پۈتكۈل بەلگە سېلىشتۇرۇلىدۇ. شۆبە سانى بىر بايتنىڭ قىممەت دائىرىسى بىلەن چەكلەنگەن بولۇپ، ۋاقىت سەرپىياتى ئىزدەش ئاچقۇچىنىڭ ئۇزۇنلۇقىغا نىسبەتەن سىزىقلىق ئاشىدۇ. يېڭىلاش سنىپكنى قايتا قۇرۇشنى تەلەپ قىلىدۇ؛ ئالماشتۇرۇش جەريانىدا يېڭى ۋە كونا كۆرسەتكۈچلەرگە، شۇنداقلا قۇرۇش بوفېرىغا بىرلا ۋاقىتتا خاتىرە ئاجرىتىپ قويۇش كېرەك.
+@README.md/ro/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indicele prefixelor de octeți
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` construiește o instantanee imuabilă pentru tabelele de rutare și de abonare, optimizate pentru citiri multiple și scrieri rare. Ramurile adiacente sunt plasate în intervale continue de noduri, iar căile comune se stochează o singură dată. Interogările se potrivesc de-a lungul unei singure căi, fără alocare de memorie și fără dependență de codificarea caracterelor.
+mam74TXYfvXwZ8xNmyZa9A # Utilizare
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` returnează, de la cel mai scurt la cel mai lung, numărul de octeți ai prefixului și o referință la valoare. Rutarea filtrează mai întâi intrările expirate, apoi preia ultima. Abonarea păstrează toate potrivirile. Un prefix gol se potrivește cu orice cheie; pentru prefixe duplicate, se preia ultima valoare, iar abonații cu același prefix trebuie grupați anterior.
+9xEH8t3d9rtA5EU-zLL3aQ La construire, se realizează o sortare stabilă pe octeți, urmată de gruparea pe prefixe comune. La interogare, nodurile cu o singură ramură sau care acoperă toți octeții primari sunt localizate direct; pentru celelalte noduri se folosește căutarea binară, urmată de compararea întregii etichete. Numărul de ramuri este limitat de intervalul de valori al unui singur octet, iar timpul de execuție crește liniar odată cu lungimea cheii de interogare. Actualizările necesită reconstruirea instantaneei; în timpul comutării, trebuie rezervată memorie simultan pentru indicii vechi și noi, precum și pentru bufferul de construire.
+@README.md/uk/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Байтовий префіксний індекс
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` будує незмінні знімки для таблиць маршрутизації та підписок із переважанням читання. Сусідні гілки розміщуються в безперервних діапазонах вузлів, а спільний шлях зберігається лише в одному примірнику. Запити співвідносяться вздовж одного шляху, без виділення пам'яті та незалежно від кодування символів.
+mam74TXYfvXwZ8xNmyZa9A # Використання
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` повертає кількість байтів префікса та посилання на значення в порядку від найкоручого до найдовшого. Маршрутизація спочатку відсікає неактивні записи, потім бере останній елемент. Підписки зберігають усі збіги. Порожній префікс збігається з будь-яким ключем, при дублюванні префікса використовується останнє значення, а кілька підписників з одним префіксом мають спершу сгрупуватися.
+9xEH8t3d9rtA5EU-zLL3aQ Під час побудови виконується стабільне сортування за байтами, після чого застосовується групування за спільним префіксом. Запит, що натрапляє на вузол з однією гілкою або такий, що покриває всі перші байти, безпосередньо визначає позицію; для інших вузлів використовується двійковий пошук із подальшим порівнянням всього сегмента мітки. Кількість гілок обмежена діапазоном значень одного байта, а час виконання лінійно зростає з довжиною запитуваного ключа. Оновлення вимагає перепобудови знімка, а під час перемикання необхідно одночасно зарезервувати пам'ять для старого та нового індексу й буфера побудови.
+@README.md/ta/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # பைட் முன்னொட்டு குறியீடு
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` என்பது அதிக வாசிப்பும் குறைந்த எழுத்துக்களும் கொண்ட வழிசெலுத்தல் அட்டவணைகளையும் சந்திப்பு அட்டவணைகளும் உள்ளடக்கிய மாற்றமடையாத துணைப்பிரதிகளை உருவாக்குகிறது. இது அருகிலுள்ள கிளைகளைத் தொடர்ச்சியான நோட் வரம்புகளில் வைத்து, பொதுவான பாதைகளை ஒரே ஒரு முறை மட்டுமே சேமிக்கிறது. தேடல் ஒரே பாதையைப் பின்தொடர்ந்து பொருந்துகிறது; நினைவகம் ஒதுக்கப்படுவதில்லை, எழுத்துக் குறியாக்கத்தைச் சார்ந்திருப்பதில்லை.
+mam74TXYfvXwZ8xNmyZa9A # பயன்பாடு
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` என்பது குறுகியதிலிருந்து நீளமான வரிசையில் முன்னொட்டின் பைட் எண்ணிக்கையையும் மதிப்பின் குறிப்பையும் திருப்பி அளிக்கிறது. வழிசெலுத்தல் முதலில் காலாவதியான உள்ளீடுகளை வடிகட்டி, பின்னர் கடைசி உள்ளீட்டை எடுத்துக்கொள்கிறது. சந்திப்புகள் பொருந்தும் அனைத்தையும் பாதுகாக்கின்றன. காலி முன்னொட்டு எந்தவொரு சாவியையும் பொருந்துகிறது; மீண்டும் வரும் முன்னொட்டுகளில் கடைசி மதிப்பு எடுக்கப்படுகிறது, அதே முன்னொட்டைக் கொண்ட பல சந்திப்பாளர்கள் முதலில் குழுக்களாகப் பிரிக்கப்பட வேண்டும்.
+9xEH8t3d9rtA5EU-zLL3aQ உருவாக்கும்போது பைட்டுகளின் அடிப்படையில் நிலையான வரிசைப்படுத்தல் மேற்கொள்ளப்பட்டு, பின்னர் பொதுவான முன்னொட்டுகளின் அடிப்படையில் குழுக்களாகப் பிரிக்கப்படுகிறது. தேடல் ஒற்றைக் கிளையை அல்லது அனைத்து முதல் பைட்டுகளையும் உள்ளடக்கும் நோட்டைச் சந்திக்கும்போது நேரடியாக இடம் கண்டறியப்படுகிறது; மற்ற நோட்டுகளில் இருபகுதித் தேடல் பயன்படுத்தப்பட்டு, பின்னர் முழு லேபிளும் ஒப்பிடப்படுகிறது. கிளைகளின் எண்ணிக்கை ஒரு பைட்டின் மதிப்பு வரம்பால் கட்டுப்படுத்தப்படுகிறது; நேரம் தேடல் சாவியின் நீளத்துடன் நேரடியாக அதிகரிக்கிறது. புதுப்பிப்புகளுக்கு துணைப்பிரதியை மீண்டும் உருவாக்க வேண்டும்; மாற்றத்தின்போது புதிய மற்றும் பழைய குறியீடுகளுக்கும் உருவாக்கும் இடைநிலைகளுக்கும் ஒரே நேரத்தில் நினைவக இடம் ஒதுக்க வேண்டும்.
+@README.md/id/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indeks prefiks byte
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` membangun snapshot tidak dapat diubah untuk tabel perutean dan langganan yang lebih banyak dibaca. Indeks ini menempatkan cabang berdekatan dalam rentang node berurutan, dan hanya menyimpan satu salinan untuk jalur bersama. Kueri mencocokkan sepanjang satu jalur, tanpa alokasi memori, dan tidak bergantung pada pengkodean karakter.
+mam74TXYfvXwZ8xNmyZa9A # Penggunaan
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` mengembalikan jumlah byte prefiks dan referensi nilai, dari terpendek ke terpanjang. Perutean menyaring entri kedaluwarsa terlebih dahulu, lalu mengambil item terakhir. Langganan mempertahankan semua kecocokan. Prefiks kosong cocok dengan kunci apa pun; prefiks berulang mengambil nilai terakhir; beberapa pelanggan dengan prefiks sama harus dikelompokkan terlebih dahulu.
+9xEH8t3d9rtA5EU-zLL3aQ Pembangunan menggunakan pengurutan stabil berdasarkan byte, lalu pengelompokan berdasarkan prefiks bersama. Ketika kueri menemukan node bercabang tunggal atau yang mencakup semua byte pertama, lokasi ditunjukkan langsung; node lainnya menggunakan pencarian biner, lalu membandingkan seluruh label. Jumlah cabang dibatasi oleh rentang nilai satu byte; waktu pemrosesan meningkat linear seiring panjang kunci kueri. Pembaruan memerlukan pembuatan ulang snapshot; selama peralihan, memori harus dicadangkan untuk indeks lama, indeks baru, dan buffer pembangunan.
+@README.md/ko/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # 바이트 접두사 인덱스
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex`는 읽기 중심의 라우팅 테이블과 구독 테이블을 위해 불변 스냅샷을 생성합니다. 인접한 분기를 연속된 노드 구간에 배치하고, 공통 경로는 한 번만 저장합니다. 조회는 단일 경로를 따라 일치하며 메모리를 할당하지 않고 문자 인코딩에 의존하지 않습니다.
+mam74TXYfvXwZ8xNmyZa9A # 사용법
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching`은 짧은 순서에서 긴 순서로 접두사의 바이트 수와 값의 참조를 반환합니다. 라우팅은 먼저 만료된 항목을 걸러내고 마지막 항목을 가져옵니다. 구독은 모든 일치 항목을 유지합니다. 빈 접두사는 모든 키와 일치하며, 중복된 접두사는 마지막 값을 사용하며, 같은 접두사를 가진 여러 구독자는 먼저 그룹화해야 합니다.
+9xEH8t3d9rtA5EU-zLL3aQ 생성 시 바이트 순서로 안정 정렬한 뒤 공통 접두사별로 그룹화합니다. 조회 시 단일 분기이거나 첫 바이트 전체를 포괄하는 노드를 만나면 즉시 위치를 특정하고, 나머지 노드는 이진 탐색을 수행한 후 레이블 전체를 비교합니다. 분기 수는 단일 바이트의 값 범위 제한을 받으며, 소요 시간은 조회 키 길이에 선형적으로 증가합니다. 업데이트 시 스냅샷을 재구성해야 하며, 전환 기간 동안 기존 인덱스와 새 인덱스 및 생성 버퍼를 위해 동시에 메모리를 확보해야 합니다.
+@README.md/ja/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # バイト接頭辞インデックス
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` は、読み取り中心のルーティングテーブルとサブスクリプションテーブルのために不変スナップショットを構築する。隣接するブランチを連続したノード区間に置き、共通パスは1回だけ保存する。クエリは1つのパスに沿ってマッチし、メモリを割り当てず、文字エンコーディングにも依存しない。
+mam74TXYfvXwZ8xNmyZa9A # 使用法
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` は短いものから長いもの順に、接頭辞のバイト数と値への参照を返す。ルーティングではまず無効エントリを除外し、最後に残った項目を取得する。サブスクリプションではすべての一致を保持する。空の接頭辞は任意のキーにマッチし、重複する接頭辞では最後の値が採用される。同一接頭辞を持つ複数のサブスクライバーは先にグループ化する必要がある。
+9xEH8t3d9rtA5EU-zLL3aQ 構築時にはバイト単位で安定ソートを行い、その後に共通接頭辞ごとにグループ化する。クエリが単一ブランチ、あるいは先頭バイトの全値をカバーするノードに遭遇した場合は直接特定し、その他のノードでは二分探索を行ったうえでラベル全体を比較する。ブランチ数は1バイトの取りうる値の範囲で制限され、処理時間はクエリキーの長さに比例して増加する。更新時にはスナップショットの再構築が必要であり、切り替え中は新旧のインデックスと構築用バッファの両方についてメモリを確保する必要がある。
+@README.md/hi/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # बाइट उपसर्ग सूचकांक
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` पढ़ने-अधिक-लेखन-कम रूटिंग तालिकाओं और सब्सक्रिप्शन तालिकाओं के लिए अपरिवर्तनीय स्नैपशॉट निर्मित करता है। यह आसन्न शाखाओं को निरंतर नोड अंतरालों में रखता है, और साझा पथ को केवल एक बार संग्रहीत करता है। क्वेरी एक ही पथ पर मिलान करती है, मेमोरी आवंटित नहीं करती, और कैरेक्टर एन्कोडिंग पर निर्भर नहीं करती है।
+mam74TXYfvXwZ8xNmyZa9A # उपयोग
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` छोटे से लंबे क्रम में उपसर्ग के बाइट्स की संख्या और मान के संदर्भ लौटाता है। रूटिंग पहले अमान्य प्रविष्टियों को फ़िल्टर करती है, फिर अंतिम आइटम लेती है। सब्सक्रिप्शन सभी मिलानों को बनाए रखता है। खाली उपसर्ग किसी भी कुंजी से मेल खाता है, दोहराए गए उपसर्गों के लिए अंतिम मान लिया जाता है, और समान उपसर्ग वाले कई सब्सक्राइबरों को पहले समूहीकृत किया जाना चाहिए।
+9xEH8t3d9rtA5EU-zLL3aQ निर्माण के दौरान बाइट्स के अनुसार स्थिर क्रम में सॉर्ट किया जाता है, फिर साझा उपसर्गों के अनुसार समूहीकृत किया जाता है। क्वेरी जब किसी एकल-शाखा वाले या सभी प्रारंभिक बाइट्स को कवर करने वाले नोड से मिलती है, तो सीधे स्थान निर्धारित करती है; अन्य नोड्स के लिए बाइनरी खोज का उपयोग किया जाता है, फिर पूरे टैग की तुलना की जाती है। शाखाओं की संख्या एकल बाइट के मान सीमा द्वारा सीमित होती है, और समय क्वेरी कुंजी की लंबाई के साथ रैखिक रूप से बढ़ता है। अपडेट के लिए स्नैपशॉट को पुनर्निर्माण करने की आवश्यकता होती है; स्विचिंग के दौरान नए और पुराने दोनों सूचकांकों और निर्माण बफ़र के लिए मेमोरी एक साथ आरक्षित करनी पड़ती है।
+@README.md/ar/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # فهرس بادئة البايتات
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` يبني لقطة غير قابلة للتغيير لجداول التوجيه والاشتراكات ذات القراءات الكثيفة والكتابات النادرة. يضع الفروع المتجاورة في نطاقات عقد متتالية، ولا يحتفظ إلا بنسخة واحدة من المسارات المشتركة. تتم مطابقة الاستعلام على مسار واحد دون تخصيص ذاكرة، ولا تعتمد على ترميز الأحرف.
+mam74TXYfvXwZ8xNmyZa9A # الاستخدام
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` يعيد عدد بايتات البادئة ومرجع القيمة مرتبةً من الأقصر إلى الأطول. يرشّح التوجيه أولًا العناصر المنتهية ثم يأخذ العنصر الأخير. تحتفظ الاشتراكات بجميع المطابقات. تطابق البادئة الفارغة أي مفتاح، وعند تكرار البادئة تُؤخذ القيمة الأخيرة، ويجب تجميع المشتركين متعددي البادئة الواحدة أولًا.
+9xEH8t3d9rtA5EU-zLL3aQ عند الإنشاء يُرتَّب المحتوى ترتيبًا مستقرًا حسب البايتات، ثم تُجمَّع العناصر وفق البادئة المشتركة. عند الاستعلام، يتم تحديد الموقع مباشرةً عند مواجهة عقدة ذات فرع واحد أو عقدة تغطي جميع قيم البايت الأول، بينما تُستخدم عملية البحث الثنائي في العقد الأخرى ثم تُقارن الوسوم كاملة. يتحدد عدد الفروع بنطاق قيم البايت الواحد، ويزداد زمن التنفيذ خطيًا مع طول مفتاح الاستعلام. تتطلب التحديثات إعادة بناء اللقطة، ويجب أثناء فترة التبديل تخصيص ذاكرة للفهرس الجديد والقديم ومخزن الإنشاء المؤقت في الوقت نفسه.
+@README.md/zh-TW/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # 位元組前綴索引
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` 為讀多寫少的路由表與訂閱表建立不可變快照。它將相鄰分支置於連續的節點區間內，公共路徑僅保留一份。查詢時沿單一路徑比對，不分配記憶體，也不依賴字元編碼。
+mam74TXYfvXwZ8xNmyZa9A # 用法
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` 會由短至長傳回前綴的位元組數與值的引用。路由會先過濾失效項目，再擷取最後一項。訂閱則保留所有符合條件的項目。空前綴可與任意鍵比配，重複前綴取最後一個值，具有相同前綴的多個訂閱者須先分組。
+9xEH8t3d9rtA5EU-zLL3aQ 建立時依位元組進行穩定排序，再依公共前綴分組。查詢時若遇到單一分支節點，或已涵蓋所有首字元的節點，則直接定位；其他節點則使用二分搜尋，再比對整段標籤。分支數受單位元組取值範圍限制，耗時隨查詢鍵長線性增加。更新時須重新建立快照，切換期間須同時為新舊索引與建立緩衝區預留記憶體。
+@README.md/my/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # ဘိုက်တီး ပရိုဆစ် အညွှန်းကိန်း
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` သည် ဖတ်များရေးနည်း routing table နှင့် subscription table အတွက် immutable snapshot တည်ဆောက်ပေးသည်။ အနီးစပ်ဝင် branches များကို consecutive node interval ထဲတွင် ထားရှိပြီး၊ shared path ကို တစ်ကြိမ်တည်း မှတ်တမ်းတင်သည်။ Query သည် path တစ်လျှောက်တည်း match လုပ်ပြီး၊ memory မချွင်း၊ character encoding ပေါ်မမူတည်ပါ။
+mam74TXYfvXwZ8xNmyZa9A # အသုံးပြုနည်း
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` သည် prefix များကို နူမှကြာသောအထိ byte count နှင့် value reference များကို ပြန်လည်ပေးသည်။ Routing သည် invalidated entries များကို ချစ်ကွဲပြီးမှ နောက်ဆုံး item ကို ယှက်ယ့်သည်။ Subscription သည် matches အားလုံးကို မှတ်တမ်းတင်သည်။ Empty prefix သည် key ใดๆကိုမဆို match လုပ်ပြီး၊ duplicate prefix များအတွက် နောက်ဆုံး value ကို ယှက်ယ့်သဖြင့် prefix တစ်ခုတည်းအတွက် subscribers များသည် group ပြုလုပ်ရမည်။
+9xEH8t3d9rtA5EU-zLL3aQ တည်ဆောက်စဉ် byte အလိုက် stable sort လုပ်ပြီး common prefix အလိုက် group ပြုလုပ်သည်။ Query သည် single-branch node သို့မဟုတ် first byte အားလုံးကို cover ဖြစ်နေသော node ကို တွေ့ရသည့်အခါ တိုက်ရိုက် locate လုပ်ပြီး၊ အခြား node များအတွက် binary search သုံးပြီး full label ကို နှိုင်းယှဉ်သည်။ Branch count သည် single byte value range ဖြင့် ကန့်သတ်ခံရပြီး၊ ကြာချိန်သည် query key length နှင့် linear အဖြင့် တိုးသည်။ Update သည် snapshot ကို ပြန်တည်ဆောက်ရပြီး၊ switchover အစဉ် old/new index များနှင့် build buffer အတွက် memory ကို တစ်ပြိုင်နက် ထားရှိရမည်။
+@README.md/hy/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Բայթային նախածանցի ինդեքս
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex`-ը ընթերցումների գերակշռությամբ, քիչ գրանցումներով երթուղային և բաժանորդագրության աղյուսակների համար կառուցում է անփոփոխ պատկերագիր։ Այն հարակից ճյուղերը տեղադրում է հանգույցների շարունակական միջակայքում, իսկ ընդհանուր ուղին պահվում է միայն մեկ անգամ։ Հարցումը համապատասխանում է մեկ ուղու երկայնքով՝ առանց հիշողություն հատկացնելու և առանց նիշերի կոդավորմանից կախվածության։
+mam74TXYfvXwZ8xNmyZa9A # Օգտագործում
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching`-ը կարճից երկար հերթականությամբ վերադարձնում է նախածանցի բայթերի քանակը և արժեքի հղումը։ Երթուղումը նախ զտում է անվավեր գրառումները, ապա վերցնում է վերջին տարրը։ Բաժանորդագրությունը պահպանում է բոլոր համընկնումները։ Դատարկ նախածանցը համընկնում է ցանկացած բանալու հետ, կրկնվող նախածանցի դեպքում վերցվում է վերջին արժեքը, իսկ նույն նախածանցի բազմաթիվ բաժանորդներ նախ պետք է խմբավորվեն։
+9xEH8t3d9rtA5EU-zLL3aQ Կառուցման պահին կատարվում է կայուն տեսակավորում ըստ բայթերի, ապա խմբավորում ընդհանուր նախածանցով։ Հարցումը, հանդիպելով մեկ ճյուղ ունեցող կամ բոլոր առաջին բայթերը ծածկող հանգույցի, ուղղակիորեն տեղորոշում է այն, մյուս հանգույցների համար օգտագործում է երկուական որոնում, ապա համեմատում ամբողջ պիտակը։ Ճյուղերի քանակը սահմանափակվում է մեկ բայթի արժեքների տիրույթով, իսկ ժամանակը աճում է գծային՝ հարցման բանալու երկարության հետ։ Թարմացումը պահանջում է վերակառուցել պատկերագիրը. փոխարկման ընթացքում պետք է միաժամանակ հիշողություն հատկացնել հին և նոր ինդեքսների ու կառուցման բուֆերի համար։
+@README.md/th/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # ดัชนีคำนำหน้าไบต์
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` สร้างสแนปช็อตแบบไม่เปลี่ยนแปลงสำหรับตารางกำหนดเส้นทางและตารางสมัครสมาชิกที่อ่านมากเขียนน้อย โดยจัดสาขาที่อยู่ติดกันให้อยู่ในช่วงโหนดต่อเนื่องกัน และเก็บเส้นทางที่ใช้ร่วมกันไว้เพียงชุดเดียว การค้นหาจะจับคู่ตามเส้นทางเดียวโดยไม่จัดสรรหน่วยความจำและไม่ขึ้นอยู่กับการเข้ารหัสอักขระ
+mam74TXYfvXwZ8xNmyZa9A # การใช้งาน
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` คืนค่าจำนวนไบต์ของคำนำหน้าและตัวอ้างอิงค่าเรียงจากสั้นไปยาว สำหรับตารางกำหนดเส้นทางจะกรองรายการที่หมดอายุออกก่อนแล้วจึงเลือกรายการสุดท้าย ส่วนการสมัครสมาชิกจะเก็บรายการที่จับคู่ได้ทั้งหมด คำนำหน้าที่ว่างเปล่าจับคู่กับคีย์ใดก็ได้ หากมีคำนำหน้าซ้ำกันจะเลือกค่าสุดท้าย และผู้สมัครหลายรายที่ใช้คำนำหน้าเดียวกันจะต้องถูกจัดกลุ่มก่อน
+9xEH8t3d9rtA5EU-zLL3aQ ระหว่างการสร้างจะเรียงลำดับตามไบต์อย่างเสถียร จากนั้นจึงจัดกลุ่มตามคำนำหน้าที่ใช้ร่วมกัน เมื่อค้นหาหากพบโหนดที่มีเพียงสาขาเดียวหรือครอบคลุมค่าไบต์ตัวแรกทั้งหมดจะไปยังตำแหน่งนั้นโดยตรง ส่วนโหนดอื่นใช้การค้นหาแบบทวิภาคแล้วจึงเปรียบเทียบแท็กทั้งชุด จำนวนสาขาถูกจำกัดโดยช่วงค่าของไบต์เดียวและเวลาที่ใช้จะเพิ่มขึ้นเป็นเชิงเส้นตามความยาวของคีย์ที่ค้นหา การอัปเดตจำเป็นต้องสร้างสแนปช็อตใหม่และในช่วงเปลี่ยนผ่านจะต้องสำรองหน่วยความจำสำหรับดัชนีทั้งเก่าและใหม่รวมถึงบัฟเฟอร์ที่ใช้ในการสร้างด้วย
+@README.md/km/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # សន្ទស្សន៍បុព្វបទបៃ
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` បង្កើតរូបភាពចម្លងដែលមិនអាចកែប្រែបានសម្រាប់តារាងផ្លូវ និងតារាងការជាវដែលអានច្រើនសរសេរតិច។ វាដាក់សាខាជាប់គ្នាក្នុងជួរថ្នាំងបន្តបន្ទាប់ ហើយផ្លូវរួមរក្សាទុកតែមួយច្បាប់។ ការស្វែងរកផ្គូផ្គងតាមផ្លូវតែមួយ ដោយមិនបម្រុងអង្គចងចាំ និងមិនពឹងផ្អែកលើការអ៊ិនកូដតួអក្សរ។
+mam74TXYfvXwZ8xNmyZa9A # ការប្រើប្រាស់
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` ត្រឡប់ចំនួនបៃនៃបុព្វបទ និងឯកសារយោងទៅកាន់តម្លៃ ពីខ្លីទៅវែង។ ផ្លូវវិធីចម្រោះធាតុដែលផុតកំណត់ចេញជាមុន បន្ទាប់មកយកធាតុចុងក្រោយ។ ការជាវរក្សាទុកការផ្គូផ្គងទាំងអស់។ បុព្វបទទទេផ្គូផ្គងនឹងកូនសោណាមួយ បុព្វបទស្ទួនយកតម្លៃចុងក្រោយ ហើយអ្នកជាវច្រើនដែលមានបុព្វបទដូចគ្នាត្រូវដាក់ជាក្រុមជាមុនសិន។
+9xEH8t3d9rtA5EU-zLL3aQ ពេលសាងសង់ ធ្វើការតម្រៀបតាមបៃដោយស្ថិរភាព បន្ទាប់មកដាក់ជាក្រុមតាមបុព្វបទរួម។ ពេលស្វែងរកជួបថ្នាំងដែលមានសាខាតែមួយ ឬគ្របលើបៃដំបូងទាំងអស់ វាកំណត់ទីតាំងដោយផ្ទាល់; ថ្នាំងផ្សេងទៀតប្រើការស្វែងរកតាមបែបពាក់កណ្តាល បន្ទាប់មកប្រៀបធៀបស្លាកទាំងមូល។ ចំនួនសាខាត្រូវបានដាក់កំណត់ដោយជួរតម្លៃនៃបៃតែមួយ ហើយរយៈពេលកើនឡើងជាលីនេអ៊ែរតាមប្រវែងកូនសោស្វែងរក។ ការធ្វើបច្ចុប្បន្នភាពត្រូវសាងសង់រូបភាពចម្លងឡើងវិញ ហើយក្នុងអំឡុងពេលប្តូរ ត្រូវបម្រុងអង្គចងចាំសម្រាប់ទាំងសន្ទស្សន៍ចាស់ ថ្មី និងសតិបណ្ដោះអាសន្នសម្រាប់សាងសង់ក្នុងពេលតែមួយ។
+@README.md/si/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # බයට් පූර්වප්‍රස්තාර දර්ශකය
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` යනු කියවීම් වැඩි, ලිවීම් අඩු රූටින් කොටස් සහ සබ්ස්ක්‍රිප්ෂන් කොටස් සඳහා වෙනස් කළ නොහැකි ස්නැප්ෂොට් සකසයි. එය අසල්වැසි ශාඛා අදිගම නෝඩ් පරාසවල තබා, පොදු මාර්ග එකම වරක් පමණක් සුරැකයි. සෙවීම් එක් මාර්ගයක් ඔස්සේ ගැළපේ, මතකය වෙන් නොකර, අකුරු කේතනය මත රඳා නොපවතී.
+mam74TXYfvXwZ8xNmyZa9A # භාවිතය
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` කෙටි සිට දිගු දක්වා පූර්වපද බයිට් සංඛ්‍යාව සහ අගයේ යොමුව ආපසු ලබා දෙයි. රූටින් පළමුව අවලංගු ඇතුළත්කරණ පෙරළා, අවසාන ඇතුළත්කරණය ගනී. සබ්ස්ක්‍රිප්ෂන් සියලු ගැළපීම් සුරකින අතර, හිස් පූර්වපදය ඕනෑම පූජ්‍යයක් සමඟ ගැළපේ, පුනරාවර්තිත පූර්වපදවලින් අවසන් අගය ගනු ලැබේ, එකම පූර්වපදයක් සහිත සබ්ස්ක්‍රයිබර් කිහිපදෙනෙකු පළමුව කාණ්ඩගත කළ යුතුය.
+9xEH8t3d9rtA5EU-zLL3aQ ගොඩනැගීමේදී බයිට් අනුව ස්ථාවරව ආසන්න කොටස් කිරීම සිදු කර, ඉන්පසු පොදු පූර්වපද අනුව කාණ්ඩගත කරයි. සෙවීමේදී එකම ශාඛාවක් හෝ පළමු බයිට් සියල්ල ආවරණය කරන නෝඩයක් හමුවූ විට සෘජුවම ස්ථානීයකරණය කරයි; අනෙකුත් නෝඩවලදී ද්විමය සෙවීම භාවිතා කර, ඉන්පසු සම්පූර්ණ ලේබල් කොටස සංසන්දනය කරයි. ශාඛා සංඛ්‍යාව එක් බයිට් අගයේ පරාසයෙන් සීමා වන අතර, වැය වන කාලය සෙවුම් පූජ්‍යයේ දිගට රේඛීයව වර්ධනය වේ. යාවත්කාලීන කිරීම සඳහා ස්නැප්ෂොට් නැවත ගොඩනඟා යුතු අතර, මාරුවීමේ කාලය තුළ පැරණි සහ නව දර්ශක දෙකටම සහ ගොඩනැගීමේ බෆරයට එකවර මතකය වෙන් කළ යුතුය.
+@README.md/ru/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Индекс байтовых префиксов
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` создаёт неизменяемые снимки для маршрутизационных и подписочных таблиц с преобладанием операций чтения. Он размещает смежные ветви в непрерывных диапазонах узлов, а общие пути хранит в одном экземпляре. Поиск выполняется по одному пути без выделения памяти и не зависит от кодировки символов.
+mam74TXYfvXwZ8xNmyZa9A # Применение
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` возвращает количество байтов префикса и ссылку на значение в порядке возрастания длины. При маршрутизации сначала отфильтровываются недействительные записи, после чего берётся последняя из них. В подписках сохраняются все совпадения. Пустой префикс соответствует любому ключу; при дублировании префиксов используется последнее значение, а несколько подписчиков с одинаковым префиксом должны быть предварительно сгруппированы.
+9xEH8t3d9rtA5EU-zLL3aQ При построении данные стабильно сортируются по байтам, после чего группируются по общему префиксу. Если узел имеет одну ветвь или охватывает все возможные начальные байты, позиция определяется напрямую; для остальных узлов применяется бинарный поиск с последующим сравнением полных тегов. Число ветвей ограничено диапазоном значений одного байта, а время выполнения растёт линейно с длиной искомого ключа. Обновление требует пересоздания снимка, поэтому во время переключения необходимо одновременно резервировать память под старый и новый индексы, а также под буфер построения.
+@README.md/pt/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Índice de prefixos de bytes
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` constrói instantâneos imutáveis para tabelas de roteamento e de assinatura com predominância de leituras. Agrupa ramos adjacentes em intervalos contíguos de nós, mantendo apenas uma cópia dos caminhos comuns. A consulta percorre um único caminho para a correspondência, sem alocação de memória nem dependência de codificação de caracteres.
+mam74TXYfvXwZ8xNmyZa9A # Uso
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` retorna, do mais curto ao mais longo, o número de bytes do prefixo e a referência ao valor. O roteamento primeiro filtra as entradas inválidas e em seguida seleciona a última. A assinatura mantém todas as correspondências. Prefixo vazio corresponde a qualquer chave; prefixos duplicados adotam o último valor; múltiplos assinantes com o mesmo prefixo devem ser agrupados previamente.
+9xEH8t3d9rtA5EU-zLL3aQ Durante a construção, a ordenação por byte é estável, seguida de agrupamento por prefixo comum. Na consulta, ao encontrar um nó de ramo único ou que cubra todos os bytes iniciais, a localização é direta; nos demais nós, emprega-se busca binária e, em seguida, compara-se o rótulo integral. O número de ramos é limitado pelo intervalo de valores de um byte, e o tempo de execução cresce linearmente com o comprimento da chave consultada. Atualizações exigem reconstrução do instantâneo; durante a transição, é necessário reservar memória simultaneamente para os índices antigo e novo, bem como para o buffer de construção.
+@README.md/pl/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indeks prefiksów bajtowych
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` tworzy niezmienne migawki dla tablic routowania i subskrypcji, w których odczyty wyraźnie przeważają nad zapisami. Sąsiednie gałęzie umieszcza w ciągłych przedziałach węzłów, a wspólne ścieżki przechowuje tylko raz. Zapytania dopasowują się wzdłuż jednej ścieżki, nie alokują pamięci i nie zależą od kodowania znaków.
+mam74TXYfvXwZ8xNmyZa9A # Użycie
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` zwraca od najkrótszego do najdłuższego prefiksu liczbę bajtów prefiksu oraz odwołanie do wartości. W routowaniu najpierw odfiltrowuje się nieaktualne wpisy, a następnie pobiera ostatni element. Subskrypcja zachowuje wszystkie dopasowania. Pusty prefiks pasuje do dowolnego klucza; w przypadku powtarzających się prefiksów pobierana jest ostatnia wartość, a wielu subskrybentów z tym samym prefiksem należy najpierw pogrupować.
+9xEH8t3d9rtA5EU-zLL3aQ Podczas tworzenia indeksu dane są stabilnie sortowane bajt po bajcie, a następnie grupowane według wspólnych prefiksów. W zapytaniu, gdy napotkany zostanie węzeł o pojedynczej gałęzi lub obejmujący wszystkie możliwe bajty początkowe, pozycja jest ustalana bezpośrednio; w pozostałych węzłach stosuje się wyszukiwanie binarne, a potem porównuje się pełną etykietę. Liczba gałęzi jest ograniczona zakresem wartości pojedynczego bajtu, a czas wykonania rośnie liniowo wraz z długością klucza zapytania. Aktualizacja wymaga ponownego utworzenia migawki; w okresie przełączania należy jednocześnie zarezerwować pamięć na nowy i stary indeks oraz bufor tworzenia.
+@README.md/it/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # Indice dei prefissi a livello di byte
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` crea snapshot immutabili per tabelle di routing e di sottoscrizione con accesso prevalentemente in lettura. Posiziona i rami adiacenti in intervalli di nodi consecutivi e conserva una sola copia dei percorsi comuni. Le ricerche seguono un unico percorso, senza allocare memoria né dipendere dalla codifica dei caratteri.
+mam74TXYfvXwZ8xNmyZa9A # Utilizzo
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` restituisce, in ordine crescente di lunghezza, il numero di byte del prefisso e un riferimento al valore. Per il routing vengono prima filtrate le voci scadute e poi selezionata l'ultima. Per le sottoscrizioni vengono conservate tutte le corrispondenze. Un prefisso vuoto corrisponde a qualsiasi chiave; in caso di prefissi duplicati viene preso l'ultimo valore, mentre più sottoscrittori con lo stesso prefisso devono essere prima raggruppati.
+9xEH8t3d9rtA5EU-zLL3aQ Durante la costruzione i dati vengono ordinati in modo stabile per byte e successivamente raggruppati in base ai prefissi comuni. Se durante una ricerca si incontra un nodo con un solo ramo o un nodo che copre tutti i possibili byte iniziali, la posizione viene individuata direttamente; per gli altri nodi si usa la ricerca binaria e si confronta l'intera etichetta. Il numero di rami è limitato dall'intervallo di valori di un singolo byte e il tempo di esecuzione cresce linearmente con la lunghezza della chiave. Gli aggiornamenti richiedono la ricostruzione dello snapshot; durante il passaggio è necessario riservare memoria contemporaneamente per l'indice vecchio, quello nuovo e il buffer di costruzione.
+@README.md/he/DLWWFI4c0MWWg4HI7wPLkA
+WWHUALeFIwTTZfSfzFAE9g # אינדקס קידומות בתים
+nHHg8bvCfHvDSF7v0la3oA `PrefixIndex` בונה נקודת־מבט בלתי־משתנה עבור טבלאות ניתוב ומנויים שבהן קריאות רבות וכתיבות מעטות. הוא מציב ענפים סמוכים בטווחי צומת רצופים ומשמר רק עותק אחד של נתיבים משותפים. החיפוש מתאים לאורך נתיב יחיד, אינו מקצה זיכרון ואינו תלוי בקידוד תווים.
+mam74TXYfvXwZ8xNmyZa9A # שימוש
+tcViWnnpe7GAcwOmm6dJ8g ```rust
+o9GD6WT_sISSI67srLb4bw use byte_ancestor::PrefixIndex;
+53yoarXKcgMFjPUtlkeeYw fn main() {
+SiDZeOmd-RQIcsUtby7Pbw let index: PrefixIndex<_> = [("", 0), ("db/", 1), ("db/a", 2)].into_iter().collect();
+xbxMXOKsjjfLT_MVy7ZDlg assert_eq!(index.matching(b"db/abc").last(), Some((4, &2)));
+MrnrdRdEmxhYHkFJnLEM8w assert_eq!(index.matching(b"db/abc").count(), 3);
+j9puHgaNvpb1sY_XsgqlVw ```
+2Rex2ZNTdpDxsxA02dPeFQ `matching` מחזיר, מהקצרה לארוכה, את מספר הבתים של הקידומת ואת הפניה לערכה. הניתוב מסנן תחילה רשומות פגיות ואחר־מכן לוקח את הפריט האחרון. המנוי שומר על כל ההתאמות. קידומת ריקה מתאימה לכל מפתח; קידומת כפולה לוקחת את הערך האחרון, ומספר מנויים בעלי אותה קידומת חייבים להיחלק לקבוצות מבעוד מועד.
+9xEH8t3d9rtA5EU-zLL3aQ במהלך הבנייה נעשה מיון יציב לפי בתים ולאחר־מכן חלוקה לקבוצות לפי קידומת משותפת. בחיפוש, ברגע שנפגשים בענף יחיד או בצומת המכסה את כל ערכי הבת הראשון האפשריים, המיקום נקבע ישירות; בצומתים אחרים משתמשים בחיפוש בינארי ואז משווים את התווית כולה. מספר הענפים מוגבל בטווח הערכים של בת יחיד, וזמן הביצוע עולה בקו ישר עם אורך מפתח החיפוש. עדכון מחייב בנייה מחדש של נקודת־המבט, ובמהלך ההחלפה יש להקצות זיכרון בו־זמנית גם לאינדקס הישן וגם לאינדקס החדש וגם לזיכרון הבנייה.

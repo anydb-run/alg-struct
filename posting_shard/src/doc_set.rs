@@ -19,6 +19,26 @@ pub struct ShardedDocSet<const CHUNK_BITS: u32 = 16> {
   chunk_li: BTreeMap<u64, RoaringBitmap>,
 }
 
+/// Repairs only the in-flight shard if the caller unwinds during a mutation.
+struct ShardEdit<'a, const CHUNK_BITS: u32> {
+  set: &'a mut ShardedDocSet<CHUNK_BITS>,
+  active: Option<u64>,
+}
+
+impl<const CHUNK_BITS: u32> Drop for ShardEdit<'_, CHUNK_BITS> {
+  fn drop(&mut self) {
+    if let Some(chunk) = self.active
+      && let btree_map::Entry::Occupied(mut entry) = self.set.chunk_li.entry(chunk)
+    {
+      let bitmap = entry.get_mut();
+      strip_out_of_range(bitmap, ShardedDocSet::<CHUNK_BITS>::MAX_OFFSET);
+      if bitmap.is_empty() {
+        entry.remove();
+      }
+    }
+  }
+}
+
 impl<const CHUNK_BITS: u32> Default for ShardedDocSet<CHUNK_BITS> {
   #[inline]
   fn default() -> Self {
@@ -48,6 +68,14 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
   #[inline]
   const fn split(doc_id: u64) -> (u64, u32) {
     (doc_id >> CHUNK_BITS, (doc_id & Self::MAX_OFFSET) as u32)
+  }
+
+  #[inline]
+  fn check_chunk(chunk: u64) -> Result<(), ShardErr> {
+    if chunk > u64::MAX >> CHUNK_BITS {
+      return Err(ShardErr::Corrupt("shard id exceeds document id width"));
+    }
+    Ok(())
   }
 
   /// Inserts `doc_id` into its corresponding shard.
@@ -229,8 +257,9 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
   }
 
   /// Unions a shard-local `bitmap` into `chunk`, ignoring empty inputs and
-  /// rejecting offsets greater than [`Self::MAX_OFFSET`].
+  /// rejecting unrepresentable shard IDs or offsets greater than [`Self::MAX_OFFSET`].
   pub fn union_chunk(&mut self, chunk: u64, bitmap: RoaringBitmap) -> Result<(), ShardErr> {
+    Self::check_chunk(chunk)?;
     if let Some(max_off) = bitmap.max().map(u64::from)
       && max_off > Self::MAX_OFFSET
     {
@@ -254,20 +283,25 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
   /// Mutates one shard bitmap in place through `f`, automatically clamping any
   /// out-of-range offsets, pruning empty shards, and reporting [`ShardErr::OffsetOutOfRange`]
   /// if `f` inserted an offset greater than [`Self::MAX_OFFSET`].
+  /// An unrepresentable shard ID is rejected before calling `f`.
+  /// If `f` unwinds, valid changes remain and shard bounds are still enforced.
   pub fn update_chunk(
     &mut self,
     chunk: u64,
     f: impl FnOnce(&mut RoaringBitmap),
   ) -> Result<(), ShardErr> {
-    let mut bitmap = match self.chunk_li.remove(&chunk) {
-      Some(bm) => bm,
-      None => RoaringBitmap::new(),
+    Self::check_chunk(chunk)?;
+    let mut edit = ShardEdit {
+      set: self,
+      active: Some(chunk),
     };
-    f(&mut bitmap);
-    let oob = strip_out_of_range(&mut bitmap, Self::MAX_OFFSET);
-    if !bitmap.is_empty() {
-      self.chunk_li.insert(chunk, bitmap);
+    let bitmap = edit.set.chunk_li.entry(chunk).or_default();
+    f(bitmap);
+    let oob = strip_out_of_range(bitmap, Self::MAX_OFFSET);
+    if bitmap.is_empty() {
+      edit.set.chunk_li.remove(&chunk);
     }
+    edit.active = None;
     if let Some(offset) = oob {
       return Err(ShardErr::OffsetOutOfRange {
         offset,
@@ -278,17 +312,24 @@ impl<const CHUNK_BITS: u32> ShardedDocSet<CHUNK_BITS> {
   }
 
   /// Mutates populated shards in ascending order through `f`, enforcing
-  /// `offset <= Self::MAX_OFFSET` and pruning emptied shards before returning.
+  /// `offset <= Self::MAX_OFFSET` and pruning emptied shards even if `f` unwinds.
   pub fn update_chunks(
     &mut self,
     mut f: impl FnMut(u64, &mut RoaringBitmap),
   ) -> Result<(), ShardErr> {
     let mut oob: Option<u64> = None;
-    self.chunk_li.retain(|&chunk, bitmap| {
+    let mut edit = ShardEdit {
+      set: self,
+      active: None,
+    };
+    let active = &mut edit.active;
+    edit.set.chunk_li.retain(|&chunk, bitmap| {
+      *active = Some(chunk);
       f(chunk, bitmap);
       if let Some(offset) = strip_out_of_range(bitmap, Self::MAX_OFFSET) {
         oob.get_or_insert(offset);
       }
+      *active = None;
       !bitmap.is_empty()
     });
     if let Some(offset) = oob {
