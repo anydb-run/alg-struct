@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 use itoa::Buffer;
 
 use crate::{
-  JsonbKind, MAX_JSON_DEPTH, TAG_INT64, TAG_NUMBER, cmp_key_bytes,
+  JsonbKind, MAX_TRAVERSAL_DEPTH, TAG_INT64, TAG_NUMBER, cmp_key_bytes,
   num_cmp::cmp_decimal_text,
   reader::{JsonbContainer, JsonbRef, JsonbValRef},
 };
@@ -92,7 +92,7 @@ fn val_type_rank(val: JsonbValRef<'_>) -> u8 {
 }
 
 fn cmp_val(lhs: JsonbValRef<'_>, rhs: JsonbValRef<'_>, depth: usize) -> Ordering {
-  if depth > MAX_JSON_DEPTH {
+  if depth > MAX_TRAVERSAL_DEPTH {
     return Ordering::Equal;
   }
   let rank_ord = val_type_rank(lhs).cmp(&val_type_rank(rhs));

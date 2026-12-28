@@ -13,8 +13,8 @@ use ihash::{
 use itoa::Buffer;
 
 use crate::{
-  KIND_ARRAY, KIND_OBJECT, KIND_SCALAR, MAX_JSON_DEPTH, TAG_CONTAINER, TAG_FALSE, TAG_INT64,
-  TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_TRUE, cmp_key_bytes,
+  KIND_ARRAY, KIND_OBJECT, KIND_SCALAR, TAG_CONTAINER, TAG_FALSE, TAG_INT64, TAG_NULL, TAG_NUMBER,
+  TAG_STRING, TAG_TRUE, cmp_key_bytes,
   num_cmp::{cmp_decimal_text, write_canonical_decimal_text},
   order::numeric_token,
   reader::{JsonbContainer, JsonbValRef},
@@ -22,8 +22,8 @@ use crate::{
 
 impl JsonbContainer<'_> {
   /// Tests `self @> needle` for two validated containers.
-  pub(super) fn contains_at(&self, needle: Self, depth: usize) -> bool {
-    if depth > MAX_JSON_DEPTH {
+  pub(super) fn contains_at(&self, needle: Self, depth: usize, max_depth: usize) -> bool {
+    if depth > max_depth {
       return false;
     }
     let (l_kind, l_cnt) = self.header();
@@ -45,7 +45,7 @@ impl JsonbContainer<'_> {
             match cmp_key_bytes(l_key.as_bytes(), r_key.as_bytes()) {
               Ordering::Less => l_idx += 1,
               Ordering::Equal => {
-                if !val_contains(l_val, r_val, depth) {
+                if !val_contains(l_val, r_val, depth, max_depth) {
                   return false;
                 }
                 l_idx += 1;
@@ -63,7 +63,7 @@ impl JsonbContainer<'_> {
       }
       (KIND_ARRAY, KIND_ARRAY) => {
         if l_cnt.saturating_mul(r_cnt) > 256 {
-          return self.array_contains_indexed(l_cnt, needle, r_cnt, depth);
+          return self.array_contains_indexed(l_cnt, needle, r_cnt, depth, max_depth);
         }
         for r_idx in 0..r_cnt {
           let Some(r_item) = needle.entry(r_idx) else {
@@ -72,7 +72,7 @@ impl JsonbContainer<'_> {
           let mut found = false;
           for l_idx in 0..l_cnt {
             if let Some(l_item) = self.entry(l_idx)
-              && val_contains(l_item, r_item, depth)
+              && val_contains(l_item, r_item, depth, max_depth)
             {
               found = true;
               break;
@@ -90,7 +90,7 @@ impl JsonbContainer<'_> {
         };
         for l_idx in 0..l_cnt {
           if let Some(l_item) = self.entry(l_idx)
-            && val_contains(l_item, r_val, depth)
+            && val_contains(l_item, r_val, depth, max_depth)
           {
             return true;
           }
@@ -98,7 +98,7 @@ impl JsonbContainer<'_> {
         false
       }
       (KIND_SCALAR, KIND_SCALAR) => match (self.scalar_val(), needle.scalar_val()) {
-        (Some(l), Some(r)) => val_contains(l, r, depth),
+        (Some(l), Some(r)) => val_contains(l, r, depth, max_depth),
         _ => false,
       },
       _ => false,
@@ -108,7 +108,14 @@ impl JsonbContainer<'_> {
   /// Indexes left scalars and structural container signatures with a per-call
   /// randomized hash seed so large array `@>` avoids quadratic scans and hash
   /// collision attacks.
-  fn array_contains_indexed(&self, l_cnt: usize, needle: Self, r_cnt: usize, depth: usize) -> bool {
+  fn array_contains_indexed(
+    &self,
+    l_cnt: usize,
+    needle: Self,
+    r_cnt: usize,
+    depth: usize,
+    max_depth: usize,
+  ) -> bool {
     let seed = IBuildHasher::new().hash_one((l_cnt, r_cnt, depth));
     let mut has_null = false;
     let mut has_false = false;
@@ -239,7 +246,7 @@ impl JsonbContainer<'_> {
               };
               candidates.iter().any(|&obj_idx| {
                 let (l_obj_cnt, lc) = object_li[obj_idx];
-                l_obj_cnt >= r_obj_cnt && lc.contains_at(rc, depth + 1)
+                l_obj_cnt >= r_obj_cnt && lc.contains_at(rc, depth + 1, max_depth)
               })
             }
             (KIND_ARRAY, r_arr_cnt) => {
@@ -266,7 +273,7 @@ impl JsonbContainer<'_> {
               };
               candidates
                 .iter()
-                .any(|&arr_idx| array_li[arr_idx].contains_at(rc, depth + 1))
+                .any(|&arr_idx| array_li[arr_idx].contains_at(rc, depth + 1, max_depth))
             }
             _ => false,
           }
@@ -335,13 +342,18 @@ fn write_canonical_number(val: JsonbValRef<'_>, out: &mut Vec<u8>) -> bool {
   }
 }
 
-fn val_contains(outer: JsonbValRef<'_>, inner: JsonbValRef<'_>, depth: usize) -> bool {
-  if depth > MAX_JSON_DEPTH {
+fn val_contains(
+  outer: JsonbValRef<'_>,
+  inner: JsonbValRef<'_>,
+  depth: usize,
+  max_depth: usize,
+) -> bool {
+  if depth > max_depth {
     return false;
   }
   if outer.tag == TAG_CONTAINER && inner.tag == TAG_CONTAINER {
     if let (Some(lc), Some(rc)) = (outer.as_container(), inner.as_container()) {
-      return lc.contains_at(rc, depth + 1);
+      return lc.contains_at(rc, depth + 1, max_depth);
     }
     return false;
   }

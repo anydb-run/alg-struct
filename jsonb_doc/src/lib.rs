@@ -24,16 +24,20 @@ mod validate;
 use core::cmp::Ordering;
 
 pub use build::{
-  build_array_with, build_object_with, build_scalar_with, encode_jentry, write_array_with,
-  write_embedded_jsonb, write_object_with,
+  build_array_with, build_array_with_depth, build_object_with, build_object_with_depth,
+  build_scalar_with, encode_jentry, write_array_with, write_array_with_depth, write_embedded_jsonb,
+  write_embedded_jsonb_with_depth, write_object_with, write_object_with_depth,
 };
 pub use error::JsonbError;
 pub use escape::{write_escaped_json_bytes, write_escaped_json_str};
 use hipstr::LocalHipByt;
-pub use mutate::{jsonb_insert, jsonb_set, jsonb_strip_nulls};
+pub use mutate::{
+  jsonb_insert, jsonb_insert_with_depth, jsonb_set, jsonb_set_with_depth, jsonb_strip_nulls,
+  jsonb_strip_nulls_with_depth,
+};
 pub use num_cmp::{cmp_decimal_text, write_canonical_decimal_text};
 pub use reader::{JsonbContainer, JsonbRef, JsonbValRef};
-pub use render::render_raw_to_string;
+pub use render::{render_raw_to_string, render_raw_to_string_with_depth};
 use sonic_rs::{Value, from_slice};
 
 /// Leading magic byte distinguishing indexed binary JSONB from raw UTF-8 JSON text.
@@ -46,6 +50,12 @@ pub const JSONB_BIN_MAGIC: u8 = 0x01;
 /// Containers occupy depths `0..MAX_JSON_DEPTH` and leaf scalars sit at depth
 /// `MAX_JSON_DEPTH` or less.
 pub const MAX_JSON_DEPTH: usize = 64;
+
+/// Maximum recursion depth for `sonic_rs` DOM parsing before switching to direct bounded parsing.
+const SONIC_MAX_DEPTH: usize = 254;
+
+/// Safety recursion bound for already-validated traversals such as `Ord` and canonical key emission.
+pub(crate) const MAX_TRAVERSAL_DEPTH: usize = 1024;
 
 pub(crate) const KIND_SHIFT: u32 = 30;
 pub(crate) const COUNT_MASK: u32 = (1 << 30) - 1;
@@ -173,12 +183,21 @@ impl JsonbDoc {
   /// treated as an internal binary container. Use [`Self::from_raw_bytes`] for
   /// already encoded binary payloads.
   pub fn from_json_bytes(raw: &[u8]) -> Result<Self, JsonbError> {
-    check_json_depth(raw)?;
-    let parsed: Value =
-      from_slice(raw).map_err(|_| JsonbError::InvalidText("invalid jsonb text document"))?;
+    Self::from_json_bytes_with_depth(raw, MAX_JSON_DEPTH)
+  }
+
+  /// Parses untrusted UTF-8 JSON text and encodes it while enforcing `max_depth`.
+  pub fn from_json_bytes_with_depth(raw: &[u8], max_depth: usize) -> Result<Self, JsonbError> {
+    let observed = check_json_depth(raw, max_depth)?;
     let mut out = Vec::with_capacity(raw.len().saturating_add(16));
     out.push(JSONB_BIN_MAGIC);
-    encode::encode_value(&parsed, &mut out, 0)?;
+    if observed <= SONIC_MAX_DEPTH {
+      let parsed: Value =
+        from_slice(raw).map_err(|_| JsonbError::InvalidText("invalid jsonb text document"))?;
+      encode::encode_value_with_depth(&parsed, &mut out, 0, max_depth)?;
+    } else {
+      encode::encode_json_bytes_direct(raw, &mut out, max_depth)?;
+    }
     Ok(Self::from_validated(LocalHipByt::from(out)))
   }
 
@@ -188,10 +207,25 @@ impl JsonbDoc {
     Self::from_json_bytes(raw.as_bytes())
   }
 
+  /// Parses a JSON string into an indexed binary JSONB document while enforcing `max_depth`.
+  #[inline]
+  pub fn from_json_str_with_depth(raw: &str, max_depth: usize) -> Result<Self, JsonbError> {
+    Self::from_json_bytes_with_depth(raw.as_bytes(), max_depth)
+  }
+
   /// Wraps an already encoded binary JSONB buffer after validating it.
   #[inline]
   pub fn from_raw_bytes(raw: LocalHipByt<'static>) -> Result<Self, JsonbError> {
-    JsonbRef::try_from_bytes(raw.as_slice())?;
+    Self::from_raw_bytes_with_depth(raw, MAX_JSON_DEPTH)
+  }
+
+  /// Wraps an already encoded binary JSONB buffer after validating it up to `max_depth`.
+  #[inline]
+  pub fn from_raw_bytes_with_depth(
+    raw: LocalHipByt<'static>,
+    max_depth: usize,
+  ) -> Result<Self, JsonbError> {
+    JsonbRef::try_from_bytes_with_depth(raw.as_slice(), max_depth)?;
     Ok(Self { raw })
   }
 
@@ -199,6 +233,12 @@ impl JsonbDoc {
   #[inline]
   pub fn from_vec(raw: Vec<u8>) -> Result<Self, JsonbError> {
     Self::from_raw_bytes(LocalHipByt::from(raw))
+  }
+
+  /// Wraps an owned byte buffer after validating it up to `max_depth`.
+  #[inline]
+  pub fn from_vec_with_depth(raw: Vec<u8>, max_depth: usize) -> Result<Self, JsonbError> {
+    Self::from_raw_bytes_with_depth(LocalHipByt::from(raw), max_depth)
   }
 
   /// Copies a validated borrowed document into its owning form.
@@ -247,11 +287,22 @@ impl JsonbDoc {
     self.as_ref().try_to_json_string()
   }
 
+  /// Formats the document as canonical UTF-8 JSON text while enforcing `max_depth`.
+  #[inline]
+  pub fn try_to_json_string_with_depth(&self, max_depth: usize) -> Result<String, JsonbError> {
+    self.as_ref().try_to_json_string_with_depth(max_depth)
+  }
+
   /// Encodes an already parsed JSON value into the indexed binary representation.
   pub fn from_value(value: &Value) -> Result<Self, JsonbError> {
+    Self::from_value_with_depth(value, MAX_JSON_DEPTH)
+  }
+
+  /// Encodes an already parsed JSON value while enforcing `max_depth`.
+  pub fn from_value_with_depth(value: &Value, max_depth: usize) -> Result<Self, JsonbError> {
     let mut out = Vec::with_capacity(64);
     out.push(JSONB_BIN_MAGIC);
-    encode::encode_value(value, &mut out, 0)?;
+    encode::encode_value_with_depth(value, &mut out, 0, max_depth)?;
     Ok(Self::from_validated(LocalHipByt::from(out)))
   }
 
@@ -262,10 +313,11 @@ impl JsonbDoc {
   }
 }
 
-/// Iterative pre-scan rejecting JSON text nested deeper than [`MAX_JSON_DEPTH`]
-/// before invoking recursive DOM parsing.
-pub(crate) fn check_json_depth(raw: &[u8]) -> Result<(), JsonbError> {
+/// Iterative pre-scan rejecting JSON text nested deeper than `max_depth`
+/// before invoking DOM parsing, returning the maximum observed container depth.
+pub(crate) fn check_json_depth(raw: &[u8], max_depth: usize) -> Result<usize, JsonbError> {
   let mut depth = 0_usize;
+  let mut max_observed = 0_usize;
   let mut in_string = false;
   let mut escaped = false;
   for &byte in raw {
@@ -283,9 +335,10 @@ pub(crate) fn check_json_depth(raw: &[u8]) -> Result<(), JsonbError> {
       b'"' => in_string = true,
       b'[' | b'{' => {
         depth += 1;
-        if depth > MAX_JSON_DEPTH {
+        if depth > max_depth {
           return Err(JsonbError::DepthExceeded);
         }
+        max_observed = max_observed.max(depth);
       }
       b']' | b'}' => {
         depth = depth.saturating_sub(1);
@@ -293,7 +346,7 @@ pub(crate) fn check_json_depth(raw: &[u8]) -> Result<(), JsonbError> {
       _ => {}
     }
   }
-  Ok(())
+  Ok(max_observed)
 }
 
 /// Reads the `idx`-th raw `JEntry`.

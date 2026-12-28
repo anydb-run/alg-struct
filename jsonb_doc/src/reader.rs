@@ -4,9 +4,9 @@ use core::{cmp::Ordering, str::from_utf8};
 
 use crate::{
   COUNT_MASK, JSONB_BIN_MAGIC, JsonbError, JsonbKind, JsonbTag, KIND_ARRAY, KIND_OBJECT,
-  KIND_SCALAR, KIND_SHIFT, OFF_MASK, TAG_CONTAINER, TAG_FALSE, TAG_INT64, TAG_NULL, TAG_NUMBER,
-  TAG_SHIFT, TAG_STRING, TAG_TRUE, cmp_key_bytes, read_jentry,
-  validate::{container_depth, validate_container},
+  KIND_SCALAR, KIND_SHIFT, MAX_JSON_DEPTH, MAX_TRAVERSAL_DEPTH, OFF_MASK, TAG_CONTAINER, TAG_FALSE,
+  TAG_INT64, TAG_NULL, TAG_NUMBER, TAG_SHIFT, TAG_STRING, TAG_TRUE, cmp_key_bytes, read_jentry,
+  validate::{container_depth, validate_container_with_depth},
 };
 
 /// Zero-copy reader over one complete indexed binary JSONB document.
@@ -24,10 +24,16 @@ impl<'a> JsonbRef<'a> {
   /// structured [`JsonbError`] on malformed containers or excessive nesting.
   #[inline]
   pub fn try_from_bytes(raw: &'a [u8]) -> Result<Self, JsonbError> {
+    Self::try_from_bytes_with_depth(raw, MAX_JSON_DEPTH)
+  }
+
+  /// Validates a complete document, including `JSONB_BIN_MAGIC`, enforcing `max_depth`.
+  #[inline]
+  pub fn try_from_bytes_with_depth(raw: &'a [u8], max_depth: usize) -> Result<Self, JsonbError> {
     if raw.first().copied() != Some(JSONB_BIN_MAGIC) {
       return Err(JsonbError::InvalidBinary("missing jsonb binary magic byte"));
     }
-    validate_container(&raw[1..], 0)?;
+    validate_container_with_depth(&raw[1..], 0, max_depth)?;
     Ok(Self { raw })
   }
 
@@ -35,6 +41,12 @@ impl<'a> JsonbRef<'a> {
   #[inline]
   pub fn from_bytes(raw: &'a [u8]) -> Option<Self> {
     Self::try_from_bytes(raw).ok()
+  }
+
+  /// Validates a complete document, including `JSONB_BIN_MAGIC`, enforcing `max_depth`.
+  #[inline]
+  pub fn from_bytes_with_depth(raw: &'a [u8], max_depth: usize) -> Option<Self> {
+    Self::try_from_bytes_with_depth(raw, max_depth).ok()
   }
 
   /// Wraps a document whose bytes already passed [`Self::try_from_bytes`].
@@ -136,7 +148,17 @@ impl<'a> JsonbRef<'a> {
   /// Containment test (`self @> needle`).
   #[inline]
   pub fn contains(&self, needle: JsonbRef<'_>) -> bool {
-    self.container().contains_at(needle.container(), 0)
+    self
+      .container()
+      .contains_at(needle.container(), 0, MAX_TRAVERSAL_DEPTH)
+  }
+
+  /// Containment test (`self @> needle`) bounded by explicit `max_depth`.
+  #[inline]
+  pub fn contains_with_depth(&self, needle: JsonbRef<'_>, max_depth: usize) -> bool {
+    self
+      .container()
+      .contains_at(needle.container(), 0, max_depth)
   }
 
   /// Exposes the document as a uniform value for path traversal and comparison.
@@ -348,7 +370,13 @@ impl<'a> JsonbContainer<'a> {
   /// Containment test (`self @> needle`) for two validated containers.
   #[inline]
   pub fn contains(&self, needle: Self) -> bool {
-    self.contains_at(needle, 0)
+    self.contains_at(needle, 0, MAX_TRAVERSAL_DEPTH)
+  }
+
+  /// Containment test (`self @> needle`) bounded by explicit `max_depth`.
+  #[inline]
+  pub fn contains_with_depth(&self, needle: Self, max_depth: usize) -> bool {
+    self.contains_at(needle, 0, max_depth)
   }
 
   #[inline]
@@ -376,7 +404,7 @@ impl<'a> JsonbContainer<'a> {
 
   /// Exposes the container as a uniform value for path traversal and comparison.
   #[inline]
-  pub(super) fn as_value(&self) -> JsonbValRef<'a> {
+  pub fn as_value(&self) -> JsonbValRef<'a> {
     let (kind_tag, _) = self.header();
     if kind_tag == KIND_SCALAR
       && let Some(val) = self.scalar_val()

@@ -3,21 +3,25 @@
 use core::{cmp::Ordering, str::from_utf8};
 
 use crate::{
-  COUNT_MASK, JsonbError, KIND_ARRAY, KIND_OBJECT, KIND_SCALAR, KIND_SHIFT, MAX_JSON_DEPTH,
-  OFF_MASK, TAG_CONTAINER, TAG_FALSE, TAG_INT64, TAG_NULL, TAG_NUMBER, TAG_SHIFT, TAG_STRING,
-  TAG_TRUE, cmp_key_bytes, read_jentry,
+  COUNT_MASK, JsonbError, KIND_ARRAY, KIND_OBJECT, KIND_SCALAR, KIND_SHIFT, OFF_MASK,
+  TAG_CONTAINER, TAG_FALSE, TAG_INT64, TAG_NULL, TAG_NUMBER, TAG_SHIFT, TAG_STRING, TAG_TRUE,
+  cmp_key_bytes, read_jentry,
 };
 
-/// Validates one container block and every nested container it carries.
+/// Validates one container block and every nested container it carries up to `max_depth`.
 ///
 /// Rejects truncated payloads, trailing bytes, non-monotonic offsets, unknown
 /// tags, malformed scalar payloads, unsorted or duplicate object keys, and
-/// nesting at or deeper than [`MAX_JSON_DEPTH`].
+/// nesting at or deeper than `max_depth`.
 ///
 /// Returns the subtree nesting depth: `1` for a container without nested
 /// containers, plus one per nested level.
-pub(crate) fn validate_container(container: &[u8], depth: usize) -> Result<usize, JsonbError> {
-  if depth >= MAX_JSON_DEPTH {
+pub(crate) fn validate_container_with_depth(
+  container: &[u8],
+  depth: usize,
+  max_depth: usize,
+) -> Result<usize, JsonbError> {
+  if depth >= max_depth {
     return Err(JsonbError::DepthExceeded);
   }
   let hdr_bytes: [u8; 4] = container
@@ -117,7 +121,7 @@ pub(crate) fn validate_container(container: &[u8], depth: usize) -> Result<usize
       TAG_CONTAINER => {
         // Validate the nested container in the same pass that walks this
         // entry table, reusing the already bounded payload slice.
-        child_depth = child_depth.max(validate_container(data, depth + 1)?);
+        child_depth = child_depth.max(validate_container_with_depth(data, depth + 1, max_depth)?);
       }
       TAG_NUMBER => {
         // A number payload must be a complete RFC 8259 number token; clients
@@ -141,7 +145,7 @@ pub(crate) fn validate_container(container: &[u8], depth: usize) -> Result<usize
 
 /// Nesting depth of an already validated container block.
 ///
-/// The caller must pass bytes that previously passed [`validate_container`],
+/// The caller must pass bytes that previously passed [`validate_container_with_depth`],
 /// so the offsets and tags are trustworthy and the walk performs no checks.
 pub(crate) fn container_depth(container: &[u8]) -> usize {
   let header = u32::from_le_bytes([container[0], container[1], container[2], container[3]]);

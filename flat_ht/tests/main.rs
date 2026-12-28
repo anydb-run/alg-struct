@@ -184,9 +184,34 @@ fn extreme_hint_estimation_never_overflows() {
     usize::MAX,
   ] {
     let map_est = FlatMultiMap::estimate_heap_bytes(hint);
+    let map_peak = FlatMultiMap::estimate_peak_byte(hint);
     let grp_est = FlatGroupTable::estimate_heap_bytes(hint);
     assert!(map_est > 0);
+    assert!(map_peak >= map_est);
     assert!(grp_est > 0);
     assert!(map_est >= grp_est);
   }
+}
+
+#[test]
+fn peak_byte_estimation_bounds_growth_and_zero_push() {
+  let mut map = FlatMultiMap::new(4);
+  assert_eq!(map.peak_after_push_byte(0), map.heap_bytes());
+  let initial_peak = map.peak_after_push_byte(8);
+  assert!(initial_peak >= map.heap_bytes());
+
+  let batch: Vec<Option<u64>> = (0..100).map(|i| Some(splitmix(i))).collect();
+  let grow_peak = map.peak_after_push_byte(batch.len());
+  map.push_many(&batch).unwrap();
+  assert!(grow_peak >= map.heap_bytes());
+
+  map.release();
+  assert_eq!(map.peak_after_push_byte(0), 0);
+  let after_release_peak = map.peak_after_push_byte(batch.len());
+  assert!(after_release_peak >= FlatMultiMap::estimate_heap_bytes(batch.len()));
+  map.push_many(&batch).unwrap();
+  assert!(after_release_peak >= map.heap_bytes());
+
+  // Extreme add_rows must saturate cleanly without overflow.
+  assert!(map.peak_after_push_byte(usize::MAX) >= map.heap_bytes());
 }

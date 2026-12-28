@@ -2,13 +2,11 @@
 
 use thiserror::Error;
 
-use crate::MAX_JSON_DEPTH;
-
 /// Error returned when parsing, validating, encoding, rendering, or mutating a JSONB document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum JsonbError {
-  /// Container nesting exceeded [`MAX_JSON_DEPTH`].
-  #[error("jsonb nesting exceeds {MAX_JSON_DEPTH} levels")]
+  /// Container nesting exceeded the configured depth limit (defaults to [`crate::MAX_JSON_DEPTH`]).
+  #[error("jsonb maximum nesting depth exceeded")]
   DepthExceeded,
   /// Container element or entry count exceeded the 30-bit header limit (`COUNT_MASK`).
   #[error("jsonb container entry count exceeds 30-bit limit")]

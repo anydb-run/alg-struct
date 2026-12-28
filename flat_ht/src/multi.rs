@@ -5,7 +5,7 @@ use core::mem::size_of;
 
 use crate::{
   error::Error,
-  layout::{GROUP_WIDTH, estimate_bytes, max_load, rehash_groups, table_groups},
+  layout::{GROUP_WIDTH, MAX_GROUPS, estimate_bytes, max_load, rehash_groups, table_groups},
   simd::{EMPTY_CTRL, h2, match_byte, match_empty},
 };
 
@@ -95,6 +95,59 @@ impl FlatMultiMap {
   #[inline]
   pub fn estimate_heap_bytes(row_hint: usize) -> usize {
     estimate_bytes::<MultiSlot>(row_hint, row_hint.saturating_mul(size_of::<u32>()))
+  }
+
+  /// Worst-case retained bytes after pushing `add_rows` more build rows,
+  /// including transient old and new backing arrays during the final rehash.
+  pub fn peak_after_push_byte(&self, add_rows: usize) -> usize {
+    if add_rows == 0 {
+      return self.heap_bytes();
+    }
+    let old_groups = self.slot_li.len() / GROUP_WIDTH;
+    let table_peak = if old_groups == 0 {
+      let groups = table_groups(add_rows);
+      let prev_groups = if groups > 1 { groups / 2 } else { 0 };
+      multi_table_bytes(prev_groups.saturating_add(groups))
+    } else if add_rows <= self.growth_left {
+      self.current_table_bytes()
+    } else {
+      let final_occupied = self.occupied_cnt.saturating_add(add_rows);
+      let mut groups = old_groups;
+      while groups < MAX_GROUPS && max_load(groups.saturating_mul(GROUP_WIDTH)) < final_occupied {
+        groups = groups.saturating_mul(2).min(MAX_GROUPS);
+      }
+      if groups > old_groups {
+        multi_table_bytes((groups / 2).saturating_add(groups))
+      } else {
+        self.current_table_bytes()
+      }
+    };
+    let next_cap = grown_vec_cap(self.next_li.capacity(), self.next_li.len(), add_rows);
+    table_peak.saturating_add(next_cap.saturating_mul(size_of::<u32>()))
+  }
+
+  /// Worst-case peak bytes of a freshly cleared or released table holding `row_cnt` build rows.
+  #[inline]
+  pub fn estimate_peak_byte(row_cnt: usize) -> usize {
+    let groups = table_groups(row_cnt);
+    let prev_groups = if groups > 1 { groups / 2 } else { 0 };
+    let table_peak = multi_table_bytes(prev_groups.saturating_add(groups));
+    let next_peak = row_cnt.saturating_mul(2).saturating_mul(size_of::<u32>());
+    table_peak.saturating_add(next_peak)
+  }
+
+  #[inline]
+  fn current_table_bytes(&self) -> usize {
+    self
+      .ctrl_li
+      .capacity()
+      .saturating_mul(size_of::<[u8; GROUP_WIDTH]>())
+      .saturating_add(
+        self
+          .slot_li
+          .capacity()
+          .saturating_mul(size_of::<MultiSlot>()),
+      )
   }
 
   /// Total number of build rows appended (including `None` null-key rows).
@@ -249,6 +302,23 @@ impl FlatMultiMap {
       |slot| slot.hash,
     );
     self.growth_left = max_load(new_cap).saturating_sub(self.occupied_cnt);
+  }
+}
+
+fn multi_table_bytes(groups: usize) -> usize {
+  let cap = groups.saturating_mul(GROUP_WIDTH);
+  groups
+    .saturating_mul(size_of::<[u8; GROUP_WIDTH]>())
+    .saturating_add(cap.saturating_mul(size_of::<MultiSlot>()))
+}
+
+#[inline]
+fn grown_vec_cap(cap: usize, len: usize, add: usize) -> usize {
+  let need = len.saturating_add(add);
+  if need <= cap {
+    cap
+  } else {
+    need.max(cap.saturating_mul(2))
   }
 }
 

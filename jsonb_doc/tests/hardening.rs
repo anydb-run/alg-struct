@@ -1,7 +1,9 @@
 use jsonb_doc::{
   JSONB_BIN_MAGIC, JsonbDoc, JsonbError, JsonbKind, JsonbRef, JsonbTag, MAX_CONTAINER_COUNT,
-  MAX_CONTAINER_PAYLOAD, MAX_JSON_DEPTH, build_array_with, encode_jentry, render_raw_to_string,
-  write_array_with, write_embedded_jsonb,
+  MAX_CONTAINER_PAYLOAD, MAX_JSON_DEPTH, build_array_with, build_array_with_depth,
+  build_object_with_depth, encode_jentry, jsonb_strip_nulls_with_depth, render_raw_to_string,
+  render_raw_to_string_with_depth, write_array_with, write_embedded_jsonb,
+  write_embedded_jsonb_with_depth,
 };
 
 const KIND_SHIFT: u32 = 30;
@@ -297,4 +299,82 @@ fn number_scalar_requires_valid_json_token_and_rejects_raw_magic() {
     JsonbDoc::from_json_bytes(b"\x01\x00\x00\x00\x40GARBAGE"),
     Err(JsonbError::InvalidText("invalid jsonb text document"))
   );
+}
+
+#[test]
+fn configurable_max_depth_supports_256_and_rejects_257() -> Result<(), JsonbError> {
+  const PLUGIN_DEPTH: usize = 256;
+
+  let deep_arr = format!("{}{}", "[".repeat(PLUGIN_DEPTH), "]".repeat(PLUGIN_DEPTH));
+  assert_eq!(
+    JsonbDoc::from_json_str(&deep_arr),
+    Err(JsonbError::DepthExceeded)
+  );
+  let doc_arr = JsonbDoc::from_json_str_with_depth(&deep_arr, PLUGIN_DEPTH)?;
+  assert_eq!(doc_arr.as_ref().depth(), PLUGIN_DEPTH);
+  assert_eq!(
+    doc_arr.try_to_json_string_with_depth(PLUGIN_DEPTH)?,
+    deep_arr
+  );
+  assert_eq!(doc_arr.try_to_json_string(), Err(JsonbError::DepthExceeded));
+
+  let deep_obj = format!(
+    "{}\"{}\"{}",
+    "{\"a\":".repeat(PLUGIN_DEPTH),
+    "hi\\uD83D\\uDE00",
+    "}".repeat(PLUGIN_DEPTH)
+  );
+  let doc_obj = JsonbDoc::from_json_str_with_depth(&deep_obj, PLUGIN_DEPTH)?;
+  assert_eq!(doc_obj.as_ref().depth(), PLUGIN_DEPTH);
+  assert_eq!(
+    doc_obj.try_to_json_string_with_depth(PLUGIN_DEPTH)?,
+    format!(
+      "{}\"hi😀\"{}",
+      "{\"a\":".repeat(PLUGIN_DEPTH),
+      "}".repeat(PLUGIN_DEPTH)
+    )
+  );
+  assert_eq!(doc_obj, doc_obj.clone());
+
+  let too_deep_arr = format!(
+    "{}{}",
+    "[".repeat(PLUGIN_DEPTH + 1),
+    "]".repeat(PLUGIN_DEPTH + 1)
+  );
+  assert_eq!(
+    JsonbDoc::from_json_str_with_depth(&too_deep_arr, PLUGIN_DEPTH),
+    Err(JsonbError::DepthExceeded)
+  );
+
+  let ok_bin = build_deep_binary_array(PLUGIN_DEPTH);
+  assert_eq!(
+    render_raw_to_string_with_depth(&ok_bin, PLUGIN_DEPTH)?,
+    deep_arr
+  );
+  assert!(JsonbDoc::from_vec_with_depth(ok_bin, PLUGIN_DEPTH).is_ok());
+
+  let bad_bin = build_deep_binary_array(PLUGIN_DEPTH + 1);
+  assert_eq!(
+    JsonbRef::try_from_bytes_with_depth(&bad_bin, PLUGIN_DEPTH).unwrap_err(),
+    JsonbError::DepthExceeded
+  );
+  assert_eq!(
+    render_raw_to_string_with_depth(&bad_bin, PLUGIN_DEPTH),
+    Err(JsonbError::DepthExceeded)
+  );
+
+  let stripped = jsonb_strip_nulls_with_depth(doc_arr.as_ref(), true, PLUGIN_DEPTH)?;
+  assert_eq!(stripped.as_ref().depth(), PLUGIN_DEPTH);
+
+  let wrapped_err = build_array_with_depth(1, PLUGIN_DEPTH, |_, out, depth| {
+    write_embedded_jsonb_with_depth(doc_arr.as_ref(), out, depth, PLUGIN_DEPTH)
+  });
+  assert_eq!(wrapped_err, Err(JsonbError::DepthExceeded));
+
+  let obj_256 =
+    build_object_with_depth([("k", doc_obj.as_ref())], PLUGIN_DEPTH + 1, |v, out, d| {
+      write_embedded_jsonb_with_depth(v, out, d, PLUGIN_DEPTH + 1)
+    })?;
+  assert_eq!(obj_256.as_ref().depth(), PLUGIN_DEPTH + 1);
+  Ok(())
 }

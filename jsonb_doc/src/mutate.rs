@@ -5,7 +5,10 @@ use hipstr::LocalHipByt;
 use crate::{
   JSONB_BIN_MAGIC, JsonbContainer, JsonbDoc, JsonbError, JsonbRef, JsonbValRef, KIND_ARRAY,
   KIND_OBJECT, KIND_SCALAR, MAX_JSON_DEPTH, TAG_CONTAINER,
-  build::{write_array_block, write_embedded_jsonb, write_sorted_object_block},
+  build::{
+    write_array_block_with_depth, write_embedded_jsonb_with_depth,
+    write_sorted_object_block_with_depth,
+  },
   reader::parse_array_index,
 };
 
@@ -15,6 +18,13 @@ enum MutateOp {
   Insert { insert_after: bool },
 }
 
+#[derive(Clone, Copy)]
+struct MutateCtx<'a> {
+  patch: JsonbRef<'a>,
+  op: MutateOp,
+  max_depth: usize,
+}
+
 /// Removes object members whose value is JSON `null`, recursively.
 ///
 /// When `strip_in_arrays` is set, `null` array elements are removed as well.
@@ -22,12 +32,21 @@ pub fn jsonb_strip_nulls(
   value: JsonbRef<'_>,
   strip_in_arrays: bool,
 ) -> Result<JsonbDoc, JsonbError> {
+  jsonb_strip_nulls_with_depth(value, strip_in_arrays, MAX_JSON_DEPTH)
+}
+
+/// Removes object members whose value is JSON `null`, recursively, enforcing `max_depth`.
+pub fn jsonb_strip_nulls_with_depth(
+  value: JsonbRef<'_>,
+  strip_in_arrays: bool,
+  max_depth: usize,
+) -> Result<JsonbDoc, JsonbError> {
   if value.container().header().0 == KIND_SCALAR {
     return Ok(JsonbDoc::from_ref(&value));
   }
   let mut out = Vec::with_capacity(value.as_bytes().len());
   out.push(JSONB_BIN_MAGIC);
-  strip_container(value.container(), strip_in_arrays, &mut out, 0)?;
+  strip_container(value.container(), strip_in_arrays, &mut out, 0, max_depth)?;
   Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))
 }
 
@@ -38,7 +57,24 @@ pub fn jsonb_set(
   value: JsonbRef<'_>,
   create_missing: bool,
 ) -> Result<JsonbDoc, JsonbError> {
-  mutate_path(target, path_li, value, MutateOp::Set { create_missing })
+  jsonb_set_with_depth(target, path_li, value, create_missing, MAX_JSON_DEPTH)
+}
+
+/// Replaces the value addressed by `path_li` while enforcing `max_depth`.
+pub fn jsonb_set_with_depth(
+  target: JsonbRef<'_>,
+  path_li: &[&str],
+  value: JsonbRef<'_>,
+  create_missing: bool,
+  max_depth: usize,
+) -> Result<JsonbDoc, JsonbError> {
+  mutate_path(
+    target,
+    path_li,
+    value,
+    MutateOp::Set { create_missing },
+    max_depth,
+  )
 }
 
 /// Inserts `value` at `path_li` before or after an array element, or as a new object key.
@@ -48,7 +84,24 @@ pub fn jsonb_insert(
   value: JsonbRef<'_>,
   insert_after: bool,
 ) -> Result<JsonbDoc, JsonbError> {
-  mutate_path(target, path_li, value, MutateOp::Insert { insert_after })
+  jsonb_insert_with_depth(target, path_li, value, insert_after, MAX_JSON_DEPTH)
+}
+
+/// Inserts `value` at `path_li` while enforcing `max_depth`.
+pub fn jsonb_insert_with_depth(
+  target: JsonbRef<'_>,
+  path_li: &[&str],
+  value: JsonbRef<'_>,
+  insert_after: bool,
+  max_depth: usize,
+) -> Result<JsonbDoc, JsonbError> {
+  mutate_path(
+    target,
+    path_li,
+    value,
+    MutateOp::Insert { insert_after },
+    max_depth,
+  )
 }
 
 fn strip_container(
@@ -56,8 +109,9 @@ fn strip_container(
   strip_in_arrays: bool,
   out: &mut Vec<u8>,
   depth: usize,
+  max_depth: usize,
 ) -> Result<(), JsonbError> {
-  if depth >= MAX_JSON_DEPTH {
+  if depth >= max_depth {
     return Err(JsonbError::DepthExceeded);
   }
   let (kind_tag, count) = container.header();
@@ -73,9 +127,15 @@ fn strip_container(
         }
         kept.push(item);
       }
-      write_array_block(kept.len(), out, depth, |idx, buf, child_depth| {
-        write_stripped_val(kept[idx], strip_in_arrays, buf, child_depth)
-      })
+      write_array_block_with_depth(
+        kept.len(),
+        out,
+        depth,
+        max_depth,
+        |idx, buf, child_depth| {
+          write_stripped_val(kept[idx], strip_in_arrays, buf, child_depth, max_depth)
+        },
+      )
     }
     KIND_OBJECT => {
       let mut kept = Vec::with_capacity(count);
@@ -87,8 +147,8 @@ fn strip_container(
           kept.push((key, val));
         }
       }
-      write_sorted_object_block(kept, out, depth, |val, buf, child_depth| {
-        write_stripped_val(val, strip_in_arrays, buf, child_depth)
+      write_sorted_object_block_with_depth(kept, out, depth, max_depth, |val, buf, child_depth| {
+        write_stripped_val(val, strip_in_arrays, buf, child_depth, max_depth)
       })
     }
     KIND_SCALAR => {
@@ -104,6 +164,7 @@ fn write_stripped_val(
   strip_in_arrays: bool,
   out: &mut Vec<u8>,
   depth: usize,
+  max_depth: usize,
 ) -> Result<u32, JsonbError> {
   if val.tag == TAG_CONTAINER {
     strip_container(
@@ -111,6 +172,7 @@ fn write_stripped_val(
       strip_in_arrays,
       out,
       depth,
+      max_depth,
     )?;
     Ok(TAG_CONTAINER)
   } else {
@@ -124,6 +186,7 @@ fn mutate_path(
   path_li: &[&str],
   patch: JsonbRef<'_>,
   op: MutateOp,
+  max_depth: usize,
 ) -> Result<JsonbDoc, JsonbError> {
   let Some((&last, prefix)) = path_li.split_last() else {
     return Ok(JsonbDoc::from_ref(&target));
@@ -191,7 +254,12 @@ fn mutate_path(
       .saturating_add(patch.as_bytes().len()),
   );
   out.push(JSONB_BIN_MAGIC);
-  rebuild_mut(root, prefix, last, patch, op, &mut out, 0)?;
+  let ctx = MutateCtx {
+    patch,
+    op,
+    max_depth,
+  };
+  rebuild_mut(root, prefix, last, ctx, &mut out, 0)?;
   Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))
 }
 
@@ -199,12 +267,11 @@ fn rebuild_mut(
   cur: JsonbContainer<'_>,
   prefix: &[&str],
   last: &str,
-  patch: JsonbRef<'_>,
-  op: MutateOp,
+  ctx: MutateCtx<'_>,
   out: &mut Vec<u8>,
   depth: usize,
 ) -> Result<(), JsonbError> {
-  if depth >= MAX_JSON_DEPTH {
+  if depth >= ctx.max_depth {
     return Err(JsonbError::DepthExceeded);
   }
   if let Some((&seg, rest)) = prefix.split_first() {
@@ -220,18 +287,24 @@ fn rebuild_mut(
             .ok_or(JsonbError::InvalidBinary("truncated object pair"))?;
           pairs.push((key, (idx == hit, val)));
         }
-        write_sorted_object_block(pairs, out, depth, |(is_target, val), buf, child_depth| {
-          if is_target {
-            let child = val
-              .as_container()
-              .ok_or(JsonbError::InvalidBinary("expected nested container"))?;
-            rebuild_mut(child, rest, last, patch, op, buf, child_depth)?;
-            Ok(TAG_CONTAINER)
-          } else {
-            buf.extend_from_slice(val.data);
-            Ok(val.tag)
-          }
-        })
+        write_sorted_object_block_with_depth(
+          pairs,
+          out,
+          depth,
+          ctx.max_depth,
+          |(is_target, val), buf, child_depth| {
+            if is_target {
+              let child = val
+                .as_container()
+                .ok_or(JsonbError::InvalidBinary("expected nested container"))?;
+              rebuild_mut(child, rest, last, ctx, buf, child_depth)?;
+              Ok(TAG_CONTAINER)
+            } else {
+              buf.extend_from_slice(val.data);
+              Ok(val.tag)
+            }
+          },
+        )
       }
       (KIND_ARRAY, count) => {
         let raw_idx =
@@ -239,7 +312,7 @@ fn rebuild_mut(
         let hit = resolve_existing_index(count, raw_idx).ok_or(JsonbError::InvalidBinary(
           "missing intermediate array element",
         ))?;
-        write_array_block(count, out, depth, |idx, buf, child_depth| {
+        write_array_block_with_depth(count, out, depth, ctx.max_depth, |idx, buf, child_depth| {
           let item = cur
             .entry(idx)
             .ok_or(JsonbError::InvalidBinary("truncated array entry"))?;
@@ -247,7 +320,7 @@ fn rebuild_mut(
             let child = item
               .as_container()
               .ok_or(JsonbError::InvalidBinary("expected nested container"))?;
-            rebuild_mut(child, rest, last, patch, op, buf, child_depth)?;
+            rebuild_mut(child, rest, last, ctx, buf, child_depth)?;
             Ok(TAG_CONTAINER)
           } else {
             buf.extend_from_slice(item.data);
@@ -287,34 +360,50 @@ fn rebuild_mut(
           }
         }
       }
-      write_sorted_object_block(pairs, out, depth, |slot, buf, child_depth| match slot {
-        Some(val) => {
-          buf.extend_from_slice(val.data);
-          Ok(val.tag)
-        }
-        None => Ok(write_embedded_jsonb(patch, buf, child_depth)?.as_u32()),
-      })
+      write_sorted_object_block_with_depth(
+        pairs,
+        out,
+        depth,
+        ctx.max_depth,
+        |slot, buf, child_depth| match slot {
+          Some(val) => {
+            buf.extend_from_slice(val.data);
+            Ok(val.tag)
+          }
+          None => Ok(
+            write_embedded_jsonb_with_depth(ctx.patch, buf, child_depth, ctx.max_depth)?.as_u32(),
+          ),
+        },
+      )
     }
     (KIND_ARRAY, count) => {
       let raw_idx =
         parse_array_index(last).ok_or(JsonbError::InvalidParameter("invalid array index"))?;
-      let (new_len, patch_pos, replace_mode) = resolve_array_mutation(count, raw_idx, op);
-      write_array_block(new_len, out, depth, |idx, buf, child_depth| {
-        if idx == patch_pos {
-          Ok(write_embedded_jsonb(patch, buf, child_depth)?.as_u32())
-        } else {
-          let src_idx = if replace_mode || idx < patch_pos {
-            idx
+      let (new_len, patch_pos, replace_mode) = resolve_array_mutation(count, raw_idx, ctx.op);
+      write_array_block_with_depth(
+        new_len,
+        out,
+        depth,
+        ctx.max_depth,
+        |idx, buf, child_depth| {
+          if idx == patch_pos {
+            Ok(
+              write_embedded_jsonb_with_depth(ctx.patch, buf, child_depth, ctx.max_depth)?.as_u32(),
+            )
           } else {
-            idx - 1
-          };
-          let item = cur
-            .entry(src_idx)
-            .ok_or(JsonbError::InvalidBinary("truncated array entry"))?;
-          buf.extend_from_slice(item.data);
-          Ok(item.tag)
-        }
-      })
+            let src_idx = if replace_mode || idx < patch_pos {
+              idx
+            } else {
+              idx - 1
+            };
+            let item = cur
+              .entry(src_idx)
+              .ok_or(JsonbError::InvalidBinary("truncated array entry"))?;
+            buf.extend_from_slice(item.data);
+            Ok(item.tag)
+          }
+        },
+      )
     }
     _ => Err(JsonbError::InvalidBinary("expected container at leaf")),
   }

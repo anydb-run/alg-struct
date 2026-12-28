@@ -6,6 +6,7 @@ members = [
   "arena_btree",
   "byte_ancestor",
   "eliasfano",
+  "ext_sort",
   "flat_ht",
   "jsonb_doc",
   "loser_tree",

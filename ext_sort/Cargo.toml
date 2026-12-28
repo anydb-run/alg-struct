@@ -1,0 +1,16 @@
+[package]
+name = "ext_sort"
+description = "Sans-I/O external merge sort primitives with CRC32C-framed runs and loser-tree k-way merging"
+keywords = ["external-sort", "merge-sort", "k-way-merge", "spill", "crc32c"]
+categories = ["algorithms", "data-structures"]
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+include = ["/src/", "/tests/"]
+
+[dependencies]
+crc32c_simd = { version = "0.1.0", path = "../../codec/crc32c_simd" }
+icode = { version = "0.4.0", path = "../../codec/icode", default-features = false }
+loser_tree = { version = "0.1.0", path = "../loser_tree" }
+thiserror = "2.0.23"

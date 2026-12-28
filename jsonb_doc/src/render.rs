@@ -7,7 +7,8 @@ use itoa::Buffer;
 
 use crate::{
   JSONB_BIN_MAGIC, JsonbDoc, JsonbError, KIND_ARRAY, KIND_OBJECT, KIND_SCALAR, KIND_SHIFT,
-  MAX_JSON_DEPTH, TAG_CONTAINER, TAG_FALSE, TAG_INT64, TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_TRUE,
+  MAX_JSON_DEPTH, MAX_TRAVERSAL_DEPTH, TAG_CONTAINER, TAG_FALSE, TAG_INT64, TAG_NULL, TAG_NUMBER,
+  TAG_STRING, TAG_TRUE,
   build::encode_jentry,
   escape::{JsonSink, write_escaped_json_sink},
   num_cmp::write_canonical_decimal_text,
@@ -19,8 +20,13 @@ use crate::{
 /// Enforces magic byte, structural integrity, UTF-8 validity, and
 /// [`MAX_JSON_DEPTH`] without truncating or swallowing errors.
 pub fn render_raw_to_string(raw: &[u8]) -> Result<String, JsonbError> {
-  let view = JsonbRef::try_from_bytes(raw)?;
-  view.try_to_json_string()
+  render_raw_to_string_with_depth(raw, MAX_JSON_DEPTH)
+}
+
+/// Validates untrusted binary JSONB bytes and renders canonical JSON text up to `max_depth`.
+pub fn render_raw_to_string_with_depth(raw: &[u8], max_depth: usize) -> Result<String, JsonbError> {
+  let view = JsonbRef::try_from_bytes_with_depth(raw, max_depth)?;
+  view.try_to_json_string_with_depth(max_depth)
 }
 
 impl JsonbRef<'_> {
@@ -44,20 +50,49 @@ impl JsonbRef<'_> {
   /// and container integrity.
   #[inline]
   pub fn try_write_json(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
-    self.container().try_write_json(out)
+    self.try_write_json_with_depth(out, MAX_JSON_DEPTH)
+  }
+
+  /// Formats the document into a byte buffer while enforcing `max_depth`
+  /// and container integrity.
+  #[inline]
+  pub fn try_write_json_with_depth(
+    &self,
+    out: &mut Vec<u8>,
+    max_depth: usize,
+  ) -> Result<(), JsonbError> {
+    self.container().try_write_json_with_depth(out, max_depth)
   }
 
   /// Formats the document into a `String` while enforcing [`MAX_JSON_DEPTH`]
   /// and container integrity.
   #[inline]
   pub fn try_write_json_string(&self, out: &mut String) -> Result<(), JsonbError> {
-    self.container().try_write_json_string(out)
+    self.try_write_json_string_with_depth(out, MAX_JSON_DEPTH)
+  }
+
+  /// Formats the document into a `String` while enforcing `max_depth`
+  /// and container integrity.
+  #[inline]
+  pub fn try_write_json_string_with_depth(
+    &self,
+    out: &mut String,
+    max_depth: usize,
+  ) -> Result<(), JsonbError> {
+    self
+      .container()
+      .try_write_json_string_with_depth(out, max_depth)
   }
 
   /// Formats the document into a new canonical JSON `String`, propagating errors.
   pub fn try_to_json_string(&self) -> Result<String, JsonbError> {
+    self.try_to_json_string_with_depth(MAX_JSON_DEPTH)
+  }
+
+  /// Formats the document into a new canonical JSON `String` while enforcing `max_depth`.
+  pub fn try_to_json_string_with_depth(&self, max_depth: usize) -> Result<String, JsonbError> {
     let mut out = String::with_capacity(self.as_bytes().len());
-    self.try_write_json_string(&mut out)?;
+    self.try_write_json_string_with_depth(&mut out, max_depth)?;
     Ok(out)
   }
 
@@ -94,8 +129,18 @@ impl JsonbContainer<'_> {
   /// Formats the container into a byte buffer while enforcing [`MAX_JSON_DEPTH`].
   #[inline]
   pub fn try_write_json(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
+    self.try_write_json_with_depth(out, MAX_JSON_DEPTH)
+  }
+
+  /// Formats the container into a byte buffer while enforcing `max_depth`.
+  #[inline]
+  pub fn try_write_json_with_depth(
+    &self,
+    out: &mut Vec<u8>,
+    max_depth: usize,
+  ) -> Result<(), JsonbError> {
     let saved = out.len();
-    let res = self.try_write_json_sink(out, 0);
+    let res = self.try_write_json_sink(out, 0, max_depth);
     if res.is_err() {
       out.truncate(saved);
     }
@@ -105,8 +150,18 @@ impl JsonbContainer<'_> {
   /// Formats the container into a `String` while enforcing [`MAX_JSON_DEPTH`].
   #[inline]
   pub fn try_write_json_string(&self, out: &mut String) -> Result<(), JsonbError> {
+    self.try_write_json_string_with_depth(out, MAX_JSON_DEPTH)
+  }
+
+  /// Formats the container into a `String` while enforcing `max_depth`.
+  #[inline]
+  pub fn try_write_json_string_with_depth(
+    &self,
+    out: &mut String,
+    max_depth: usize,
+  ) -> Result<(), JsonbError> {
     let saved = out.len();
-    let res = self.try_write_json_sink(out, 0);
+    let res = self.try_write_json_sink(out, 0, max_depth);
     if res.is_err() {
       out.truncate(saved);
     }
@@ -117,8 +172,9 @@ impl JsonbContainer<'_> {
     &self,
     out: &mut impl JsonSink,
     depth: usize,
+    max_depth: usize,
   ) -> Result<(), JsonbError> {
-    if depth >= MAX_JSON_DEPTH {
+    if depth >= max_depth {
       return Err(JsonbError::DepthExceeded);
     }
     let (kind_tag, count) = self.header();
@@ -127,7 +183,7 @@ impl JsonbContainer<'_> {
         let val = self
           .scalar_val()
           .ok_or(JsonbError::InvalidBinary("missing scalar entry"))?;
-        val.try_write_json_sink(out, depth)
+        val.try_write_json_sink(out, depth, max_depth)
       }
       KIND_ARRAY => {
         out.push_ascii(b'[');
@@ -138,7 +194,7 @@ impl JsonbContainer<'_> {
           let item = self
             .entry(idx)
             .ok_or(JsonbError::InvalidBinary("truncated array entry"))?;
-          item.try_write_json_sink(out, depth + 1)?;
+          item.try_write_json_sink(out, depth + 1, max_depth)?;
         }
         out.push_ascii(b']');
         Ok(())
@@ -154,7 +210,7 @@ impl JsonbContainer<'_> {
           ))?;
           write_escaped_json_sink(key, out);
           out.push_ascii(b':');
-          val.try_write_json_sink(out, depth + 1)?;
+          val.try_write_json_sink(out, depth + 1, max_depth)?;
         }
         out.push_ascii(b'}');
         Ok(())
@@ -169,7 +225,7 @@ impl JsonbContainer<'_> {
     out: &mut Vec<u8>,
     depth: usize,
   ) -> Result<(), JsonbError> {
-    if depth >= MAX_JSON_DEPTH {
+    if depth >= MAX_TRAVERSAL_DEPTH {
       return Err(JsonbError::DepthExceeded);
     }
     let (kind_tag, count) = self.header();
@@ -280,8 +336,18 @@ impl JsonbValRef<'_> {
   /// Formats this value into a byte buffer while enforcing [`MAX_JSON_DEPTH`].
   #[inline]
   pub fn try_write_json(&self, out: &mut Vec<u8>) -> Result<(), JsonbError> {
+    self.try_write_json_with_depth(out, MAX_JSON_DEPTH)
+  }
+
+  /// Formats this value into a byte buffer while enforcing `max_depth`.
+  #[inline]
+  pub fn try_write_json_with_depth(
+    &self,
+    out: &mut Vec<u8>,
+    max_depth: usize,
+  ) -> Result<(), JsonbError> {
     let saved = out.len();
-    let res = self.try_write_json_sink(out, 0);
+    let res = self.try_write_json_sink(out, 0, max_depth);
     if res.is_err() {
       out.truncate(saved);
     }
@@ -291,8 +357,18 @@ impl JsonbValRef<'_> {
   /// Formats this value into a `String` while enforcing [`MAX_JSON_DEPTH`].
   #[inline]
   pub fn try_write_json_string(&self, out: &mut String) -> Result<(), JsonbError> {
+    self.try_write_json_string_with_depth(out, MAX_JSON_DEPTH)
+  }
+
+  /// Formats this value into a `String` while enforcing `max_depth`.
+  #[inline]
+  pub fn try_write_json_string_with_depth(
+    &self,
+    out: &mut String,
+    max_depth: usize,
+  ) -> Result<(), JsonbError> {
     let saved = out.len();
-    let res = self.try_write_json_sink(out, 0);
+    let res = self.try_write_json_sink(out, 0, max_depth);
     if res.is_err() {
       out.truncate(saved);
     }
@@ -303,8 +379,9 @@ impl JsonbValRef<'_> {
     &self,
     out: &mut impl JsonSink,
     depth: usize,
+    max_depth: usize,
   ) -> Result<(), JsonbError> {
-    if depth > MAX_JSON_DEPTH {
+    if depth > max_depth {
       return Err(JsonbError::DepthExceeded);
     }
     match self.tag {
@@ -323,7 +400,9 @@ impl JsonbValRef<'_> {
           .map_err(|_| JsonbError::InvalidBinary("invalid utf-8 in string entry"))?;
         write_escaped_json_sink(text, out);
       }
-      TAG_CONTAINER => JsonbContainer::from_validated(self.data).try_write_json_sink(out, depth)?,
+      TAG_CONTAINER => {
+        JsonbContainer::from_validated(self.data).try_write_json_sink(out, depth, max_depth)?
+      }
       _ => return Err(JsonbError::InvalidBinary("unknown jentry tag")),
     }
     Ok(())
@@ -335,7 +414,7 @@ impl JsonbValRef<'_> {
     out: &mut Vec<u8>,
     depth: usize,
   ) -> Result<(), JsonbError> {
-    if depth > MAX_JSON_DEPTH {
+    if depth > MAX_TRAVERSAL_DEPTH {
       return Err(JsonbError::DepthExceeded);
     }
     match self.tag {

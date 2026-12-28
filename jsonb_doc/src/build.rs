@@ -8,7 +8,7 @@ use crate::{
   COUNT_MASK, JSONB_BIN_MAGIC, JsonbDoc, JsonbError, JsonbRef, JsonbTag, KIND_ARRAY, KIND_OBJECT,
   KIND_SCALAR, KIND_SHIFT, MAX_JSON_DEPTH, OFF_MASK, TAG_SHIFT, TAG_STRING, cmp_key_bytes,
   read_jentry,
-  validate::{is_json_number, validate_container},
+  validate::{is_json_number, validate_container_with_depth},
 };
 
 /// Packs a container header word, rejecting counts above [`COUNT_MASK`].
@@ -60,7 +60,20 @@ pub(crate) fn sort_dedup_pairs<V>(pair_li: &mut Vec<(&str, V)>) {
 /// (`COUNT_MASK`), cumulative payload offset (`OFF_MASK`), and nesting depth
 /// (`MAX_JSON_DEPTH`) are checked centrally, and the completed document is
 /// validated in a single pass.
-pub fn build_array_with<F, E>(count: usize, mut write_elem: F) -> Result<JsonbDoc, E>
+pub fn build_array_with<F, E>(count: usize, write_elem: F) -> Result<JsonbDoc, E>
+where
+  F: FnMut(usize, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
+  E: From<JsonbError>,
+{
+  build_array_with_depth(count, MAX_JSON_DEPTH, write_elem)
+}
+
+/// Builds a root binary JSONB array document enforcing explicit `max_depth`.
+pub fn build_array_with_depth<F, E>(
+  count: usize,
+  max_depth: usize,
+  mut write_elem: F,
+) -> Result<JsonbDoc, E>
 where
   F: FnMut(usize, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
   E: From<JsonbError>,
@@ -68,10 +81,10 @@ where
   let cap = count.min(4096).saturating_mul(16).saturating_add(16);
   let mut out = Vec::with_capacity(cap);
   out.push(JSONB_BIN_MAGIC);
-  write_array_block(count, &mut out, 0, |idx, buf, child_depth| {
+  write_array_block_with_depth(count, &mut out, 0, max_depth, |idx, buf, child_depth| {
     write_elem(idx, buf, child_depth).map(JsonbTag::as_u32)
   })?;
-  validate_container(&out[1..], 0)?;
+  validate_container_with_depth(&out[1..], 0, max_depth)?;
   Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))
 }
 
@@ -80,28 +93,44 @@ pub fn write_array_with<F, E>(
   count: usize,
   out: &mut Vec<u8>,
   depth: usize,
+  write_elem: F,
+) -> Result<(), E>
+where
+  F: FnMut(usize, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
+  E: From<JsonbError>,
+{
+  write_array_with_depth(count, out, depth, MAX_JSON_DEPTH, write_elem)
+}
+
+/// Appends an array container block (without `JSONB_BIN_MAGIC`) into `out`, enforcing `max_depth`.
+pub fn write_array_with_depth<F, E>(
+  count: usize,
+  out: &mut Vec<u8>,
+  depth: usize,
+  max_depth: usize,
   mut write_elem: F,
 ) -> Result<(), E>
 where
   F: FnMut(usize, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
   E: From<JsonbError>,
 {
-  write_array_block(count, out, depth, |idx, buf, child_depth| {
+  write_array_block_with_depth(count, out, depth, max_depth, |idx, buf, child_depth| {
     write_elem(idx, buf, child_depth).map(JsonbTag::as_u32)
   })
 }
 
-pub(crate) fn write_array_block<F, E>(
+pub(crate) fn write_array_block_with_depth<F, E>(
   count: usize,
   out: &mut Vec<u8>,
   depth: usize,
+  max_depth: usize,
   mut write_elem: F,
 ) -> Result<(), E>
 where
   F: FnMut(usize, &mut Vec<u8>, usize) -> Result<u32, E>,
   E: From<JsonbError>,
 {
-  if depth >= MAX_JSON_DEPTH {
+  if depth >= max_depth {
     return Err(JsonbError::DepthExceeded.into());
   }
   let header = pack_header(KIND_ARRAY, count)?;
@@ -144,13 +173,27 @@ where
   F: FnMut(V, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
   E: From<JsonbError>,
 {
+  build_object_with_depth(pairs, MAX_JSON_DEPTH, write_val)
+}
+
+/// Builds a root binary JSONB object document enforcing explicit `max_depth`.
+pub fn build_object_with_depth<'a, V, I, F, E>(
+  pairs: I,
+  max_depth: usize,
+  write_val: F,
+) -> Result<JsonbDoc, E>
+where
+  I: IntoIterator<Item = (&'a str, V)>,
+  F: FnMut(V, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
+  E: From<JsonbError>,
+{
   let iter = pairs.into_iter();
   let (hint, _) = iter.size_hint();
   let cap = hint.min(4096).saturating_mul(24).saturating_add(16);
   let mut out = Vec::with_capacity(cap);
   out.push(JSONB_BIN_MAGIC);
-  write_object_with(iter, &mut out, 0, write_val)?;
-  validate_container(&out[1..], 0)?;
+  write_object_with_depth(iter, &mut out, 0, max_depth, write_val)?;
+  validate_container_with_depth(&out[1..], 0, max_depth)?;
   Ok(JsonbDoc::from_validated(LocalHipByt::from(out)))
 }
 
@@ -159,6 +202,22 @@ pub fn write_object_with<'a, V, I, F, E>(
   pairs: I,
   out: &mut Vec<u8>,
   depth: usize,
+  write_val: F,
+) -> Result<(), E>
+where
+  I: IntoIterator<Item = (&'a str, V)>,
+  F: FnMut(V, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
+  E: From<JsonbError>,
+{
+  write_object_with_depth(pairs, out, depth, MAX_JSON_DEPTH, write_val)
+}
+
+/// Appends an object container block (without `JSONB_BIN_MAGIC`) into `out`, enforcing `max_depth`.
+pub fn write_object_with_depth<'a, V, I, F, E>(
+  pairs: I,
+  out: &mut Vec<u8>,
+  depth: usize,
+  max_depth: usize,
   mut write_val: F,
 ) -> Result<(), E>
 where
@@ -166,27 +225,28 @@ where
   F: FnMut(V, &mut Vec<u8>, usize) -> Result<JsonbTag, E>,
   E: From<JsonbError>,
 {
-  if depth >= MAX_JSON_DEPTH {
+  if depth >= max_depth {
     return Err(JsonbError::DepthExceeded.into());
   }
   let mut sorted_li: Vec<(&'a str, V)> = pairs.into_iter().collect();
   sort_dedup_pairs(&mut sorted_li);
-  write_sorted_object_block(sorted_li, out, depth, |val, buf, child_depth| {
+  write_sorted_object_block_with_depth(sorted_li, out, depth, max_depth, |val, buf, child_depth| {
     write_val(val, buf, child_depth).map(JsonbTag::as_u32)
   })
 }
 
-pub(crate) fn write_sorted_object_block<V, F, E>(
+pub(crate) fn write_sorted_object_block_with_depth<V, F, E>(
   sorted_li: Vec<(&str, V)>,
   out: &mut Vec<u8>,
   depth: usize,
+  max_depth: usize,
   mut write_val: F,
 ) -> Result<(), E>
 where
   F: FnMut(V, &mut Vec<u8>, usize) -> Result<u32, E>,
   E: From<JsonbError>,
 {
-  if depth >= MAX_JSON_DEPTH {
+  if depth >= max_depth {
     return Err(JsonbError::DepthExceeded.into());
   }
   let count = sorted_li.len();
@@ -272,13 +332,24 @@ pub fn write_embedded_jsonb(
   out: &mut Vec<u8>,
   depth: usize,
 ) -> Result<JsonbTag, JsonbError> {
-  if depth > MAX_JSON_DEPTH {
+  write_embedded_jsonb_with_depth(view, out, depth, MAX_JSON_DEPTH)
+}
+
+/// Embeds an already validated [`JsonbRef`] into an enclosing container payload
+/// buffer at nesting `depth`, enforcing `max_depth`.
+pub fn write_embedded_jsonb_with_depth(
+  view: JsonbRef<'_>,
+  out: &mut Vec<u8>,
+  depth: usize,
+  max_depth: usize,
+) -> Result<JsonbTag, JsonbError> {
+  if depth > max_depth {
     return Err(JsonbError::DepthExceeded);
   }
   let container = view.container_bytes();
   let (kind_tag, _) = view.container().header();
   if kind_tag != KIND_SCALAR {
-    if depth.saturating_add(view.depth()) > MAX_JSON_DEPTH {
+    if depth.saturating_add(view.depth()) > max_depth {
       return Err(JsonbError::DepthExceeded);
     }
     out.extend_from_slice(container);

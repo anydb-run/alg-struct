@@ -9,7 +9,7 @@ use crate::simd::{EMPTY_CTRL, match_empty};
 pub(crate) const GROUP_WIDTH: usize = 16;
 
 /// Largest power-of-two group count whose `groups * GROUP_WIDTH` fits in `usize`.
-const MAX_GROUPS: usize = 1usize << (usize::BITS as usize - 5);
+pub(crate) const MAX_GROUPS: usize = 1usize << (usize::BITS as usize - 5);
 
 /// Computes the power-of-two group count accommodating `hint` items at 7/8 max load.
 ///
