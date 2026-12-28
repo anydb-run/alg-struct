@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use core::mem::size_of;
 
-use crate::error::ArenaErr;
+use crate::{KeyCmp, error::ArenaErr};
 
 pub(crate) const LEAF_CAP: usize = 128;
 pub(crate) const INTERNAL_CAP: usize = 64;
@@ -72,8 +72,8 @@ impl Leaf {
     self.entries.capacity() * size_of::<ArenaEntry>()
   }
 
-  pub(crate) fn refresh_prefix(&mut self, arena: &[u8]) {
-    if self.entries.len() < 2 {
+  pub(crate) fn refresh_prefix(&mut self, arena: &[u8], cmp: &impl KeyCmp) {
+    if !cmp.use_lcp() || self.entries.len() < 2 {
       self.prefix_len = 0;
       return;
     }
@@ -85,7 +85,17 @@ impl Leaf {
     self.prefix_len = common_prefix_len(a, b) as u16;
   }
 
-  pub(crate) fn search(&self, arena: &[u8], probe: &[u8]) -> Result<usize, usize> {
+  pub(crate) fn search(
+    &self,
+    arena: &[u8],
+    cmp: &impl KeyCmp,
+    probe: &[u8],
+  ) -> Result<usize, usize> {
+    if !cmp.use_lcp() {
+      return self
+        .entries
+        .binary_search_by(|entry| cmp.cmp_keys(entry.key(arena), probe));
+    }
     let pfx = self.prefix_len as usize;
     if pfx > 0 && !self.entries.is_empty() {
       let first = self.entries[0].key(arena);

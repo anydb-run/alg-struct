@@ -10,7 +10,7 @@ mod error;
 mod node;
 
 use alloc::{vec, vec::Vec};
-use core::{fmt, iter::FusedIterator, mem::size_of};
+use core::{cmp::Ordering, fmt, iter::FusedIterator, mem::size_of};
 
 pub use error::ArenaErr;
 use node::{
@@ -20,14 +20,50 @@ use node::{
 
 const MAX_STACK_DEPTH: usize = 16;
 
+/// Total key ordering strategy used by [`ArenaBTree`].
+///
+/// Implementations must define a strict total order over byte slices (`cmp_keys`) that remains
+/// consistent across all tree operations.
+pub trait KeyCmp {
+  /// Returns `true` only when [`Self::cmp_keys`] matches raw lexicographical `[u8]::cmp`.
+  ///
+  /// Returning `true` enables per-leaf longest-common-prefix (LCP) compression and byte-prefix
+  /// search shortcuts. Custom orderings that differ from `[u8]::cmp` must return `false`.
+  #[inline]
+  fn use_lcp(&self) -> bool {
+    false
+  }
+
+  /// Compares two keys according to this comparator's total order.
+  fn cmp_keys(&self, a: &[u8], b: &[u8]) -> Ordering;
+}
+
+/// Default raw lexicographical byte comparator (`[u8]::cmp`) with leaf LCP compression enabled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ByteCmp;
+
+impl KeyCmp for ByteCmp {
+  #[inline]
+  fn use_lcp(&self) -> bool {
+    true
+  }
+
+  #[inline]
+  fn cmp_keys(&self, a: &[u8], b: &[u8]) -> Ordering {
+    a.cmp(b)
+  }
+}
+
 /// Ordered in-memory KV B+tree backed by one contiguous `u32`-addressed byte arena.
 ///
 /// Key and value bytes reside sequentially in one contiguous `Vec<u8>` arena while 16-byte
 /// leaf entries are organized into a multi-level B+tree (fanout-64 internal nodes, 128-entry
-/// doubly-linked leaves). Each leaf caches its longest common prefix length (capped at `u16::MAX`)
-/// to skip leading byte comparisons during binary search, and dead bytes from overwrites or
-/// tombstones are tracked in `O(1)` and reclaimed via [`ArenaBTree::compact`].
-pub struct ArenaBTree {
+/// doubly-linked leaves). When [`KeyCmp::use_lcp`] is enabled, each leaf caches its longest
+/// common prefix length (capped at `u16::MAX`) to skip leading byte comparisons during binary
+/// search. Dead bytes from overwrites or tombstones are tracked in `O(1)` and reclaimed via
+/// [`ArenaBTree::compact`].
+pub struct ArenaBTree<C = ByteCmp> {
+  cmp: C,
   arena: Vec<u8>,
   leaves: Vec<Leaf>,
   internals: Vec<InternalNode>,
@@ -41,13 +77,13 @@ pub struct ArenaBTree {
   max_arena_bytes: u32,
 }
 
-impl Default for ArenaBTree {
+impl Default for ArenaBTree<ByteCmp> {
   fn default() -> Self {
     Self::new()
   }
 }
 
-impl Clone for ArenaBTree {
+impl<C: Clone> Clone for ArenaBTree<C> {
   fn clone(&self) -> Self {
     let leaves = self.leaves.clone();
     let internals = self.internals.clone();
@@ -57,6 +93,7 @@ impl Clone for ArenaBTree {
         .map(InternalNode::heap_bytes)
         .sum::<usize>();
     Self {
+      cmp: self.cmp.clone(),
       arena: self.arena.clone(),
       leaves,
       internals,
@@ -72,7 +109,7 @@ impl Clone for ArenaBTree {
   }
 }
 
-impl fmt::Debug for ArenaBTree {
+impl<C> fmt::Debug for ArenaBTree<C> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.debug_struct("ArenaBTree")
       .field("len", &self.len)
@@ -84,20 +121,45 @@ impl fmt::Debug for ArenaBTree {
   }
 }
 
-impl ArenaBTree {
-  /// Creates an empty arena-backed B+tree table.
+impl ArenaBTree<ByteCmp> {
+  /// Creates an empty arena-backed B+tree table using raw byte ordering.
   pub fn new() -> Self {
-    Self::with_max_arena_bytes(0, u32::MAX)
+    Self::with_cmp(ByteCmp)
   }
 
   /// Creates an empty arena-backed B+tree table preallocating `arena_bytes` in the byte arena.
   pub fn with_capacity(arena_bytes: usize) -> Self {
-    Self::with_max_arena_bytes(arena_bytes, u32::MAX)
+    Self::with_cmp_and_capacity(ByteCmp, arena_bytes)
   }
 
   /// Creates an empty table with preallocated `arena_bytes` and an explicit `max_arena_bytes` cap.
   pub fn with_max_arena_bytes(arena_bytes: usize, max_arena_bytes: u32) -> Self {
+    Self::with_cmp_max_arena_bytes(ByteCmp, arena_bytes, max_arena_bytes)
+  }
+
+  /// Validates that a single key or value byte length fits within the arena entry limit (`< u32::MAX`).
+  #[inline]
+  pub fn validate_slice_len(len: usize) -> Result<(), ArenaErr> {
+    check_slice_len(len)?;
+    Ok(())
+  }
+}
+
+impl<C: KeyCmp> ArenaBTree<C> {
+  /// Creates an empty arena-backed B+tree table with a custom key comparator `cmp`.
+  pub fn with_cmp(cmp: C) -> Self {
+    Self::with_cmp_max_arena_bytes(cmp, 0, u32::MAX)
+  }
+
+  /// Creates an empty table with custom comparator `cmp` and preallocated `arena_bytes`.
+  pub fn with_cmp_and_capacity(cmp: C, arena_bytes: usize) -> Self {
+    Self::with_cmp_max_arena_bytes(cmp, arena_bytes, u32::MAX)
+  }
+
+  /// Creates an empty table with custom comparator `cmp`, preallocated `arena_bytes`, and `max_arena_bytes` cap.
+  pub fn with_cmp_max_arena_bytes(cmp: C, arena_bytes: usize, max_arena_bytes: u32) -> Self {
     Self {
+      cmp,
       arena: Vec::with_capacity(arena_bytes),
       leaves: Vec::new(),
       internals: Vec::new(),
@@ -112,11 +174,10 @@ impl ArenaBTree {
     }
   }
 
-  /// Validates that a single key or value byte length fits within the arena entry limit (`< u32::MAX`).
+  /// Returns a shared reference to the key comparator.
   #[inline]
-  pub fn validate_slice_len(len: usize) -> Result<(), ArenaErr> {
-    check_slice_len(len)?;
-    Ok(())
+  pub fn cmp(&self) -> &C {
+    &self.cmp
   }
 
   /// Returns the number of distinct keys stored in the table (including tombstones).
@@ -162,7 +223,7 @@ impl ArenaBTree {
     }
     let leaf_idx = self.locate_leaf(key);
     let leaf = &self.leaves[leaf_idx];
-    let slot_idx = leaf.search(&self.arena, key).ok()?;
+    let slot_idx = leaf.search(&self.arena, &self.cmp, key).ok()?;
     Some(leaf.entries[slot_idx].val(&self.arena))
   }
 
@@ -192,7 +253,7 @@ impl ArenaBTree {
 
     let leaf_idx = self.locate_leaf(key);
 
-    match self.leaves[leaf_idx].search(&self.arena, key) {
+    match self.leaves[leaf_idx].search(&self.arena, &self.cmp, key) {
       Ok(slot_idx) => {
         let cur = self.leaves[leaf_idx].entries[slot_idx];
         let (val_off, val_len, added_dead) = self.update_val_slot(cur, val)?;
@@ -209,7 +270,7 @@ impl ArenaBTree {
 
         if new_len > LEAF_CAP {
           let right_entries = self.leaves[leaf_idx].entries.split_off(LEAF_CAP / 2);
-          self.leaves[leaf_idx].refresh_prefix(&self.arena);
+          self.leaves[leaf_idx].refresh_prefix(&self.arena, &self.cmp);
           let new_cap = self.leaves[leaf_idx].heap_bytes();
           self.node_heap_bytes = self.node_heap_bytes - old_cap + new_cap;
 
@@ -221,7 +282,7 @@ impl ArenaBTree {
             next: old_next,
             entries: right_entries,
           };
-          right.refresh_prefix(&self.arena);
+          right.refresh_prefix(&self.arena, &self.cmp);
           let sep = right.entries[0].as_key_slice();
           self.node_heap_bytes += right.heap_bytes();
           self.leaves.push(right);
@@ -239,7 +300,7 @@ impl ArenaBTree {
           let new_cap = self.leaves[leaf_idx].heap_bytes();
           self.node_heap_bytes = self.node_heap_bytes - old_cap + new_cap;
           if ins_idx == 0 || ins_idx + 1 == new_len {
-            self.leaves[leaf_idx].refresh_prefix(&self.arena);
+            self.leaves[leaf_idx].refresh_prefix(&self.arena, &self.cmp);
           }
           self.len += 1;
         }
@@ -287,7 +348,7 @@ impl ArenaBTree {
         next: NONE_NODE,
         entries: new_entries,
       };
-      leaf.refresh_prefix(&new_arena);
+      leaf.refresh_prefix(&new_arena, &self.cmp);
       if idx > 0 {
         new_leaves[(idx - 1) as usize].next = idx;
       }
@@ -371,8 +432,15 @@ impl ArenaBTree {
   }
 
   /// Forward ordered zero-copy iterator across all stored entries.
-  pub fn iter(&self) -> ArenaRangeIter<'_> {
-    self.range_iter(&[], &[], false)
+  pub fn iter(&self) -> ArenaRangeIter<'_, C> {
+    let pos = (self.height > 0).then_some((self.head_leaf as usize, 0));
+    ArenaRangeIter {
+      table: self,
+      pos,
+      start: &[],
+      end: &[],
+      reverse: false,
+    }
   }
 
   /// Zero-copy bidirectional range iterator over `[start, end)` (empty `end` means unbounded).
@@ -381,8 +449,8 @@ impl ArenaBTree {
     start: &'a [u8],
     end: &'a [u8],
     reverse: bool,
-  ) -> ArenaRangeIter<'a> {
-    if self.height == 0 || (!end.is_empty() && start >= end) {
+  ) -> ArenaRangeIter<'a, C> {
+    if self.height == 0 || (!end.is_empty() && self.cmp.cmp_keys(start, end) != Ordering::Less) {
       return ArenaRangeIter {
         table: self,
         pos: None,
@@ -407,7 +475,7 @@ impl ArenaBTree {
           }
         }
       };
-      let valid_pos = pos.filter(|&(li, si)| self.leaves[li].entries[si].key(&self.arena) >= start);
+      let valid_pos = pos.filter(|&(li, si)| self.cmp_slot(li, si, start) != Ordering::Less);
       ArenaRangeIter {
         table: self,
         pos: valid_pos,
@@ -418,7 +486,7 @@ impl ArenaBTree {
     } else {
       let pos = self
         .find_ge(start)
-        .filter(|&(li, si)| end.is_empty() || self.leaves[li].entries[si].key(&self.arena) < end);
+        .filter(|&(li, si)| end.is_empty() || self.cmp_slot(li, si, end) == Ordering::Less);
       ArenaRangeIter {
         table: self,
         pos,
@@ -430,6 +498,12 @@ impl ArenaBTree {
   }
 
   #[inline]
+  fn cmp_slot(&self, leaf_idx: usize, slot_idx: usize, probe: &[u8]) -> Ordering {
+    let key = self.leaves[leaf_idx].entries[slot_idx].key(&self.arena);
+    self.cmp.cmp_keys(key, probe)
+  }
+
+  #[inline]
   fn locate_leaf(&self, key: &[u8]) -> usize {
     let mut node = self.root;
     let mut level = self.height;
@@ -437,7 +511,7 @@ impl ArenaBTree {
       let internal = &self.internals[node as usize];
       let child_idx = internal
         .seps
-        .partition_point(|sep| sep.key(&self.arena) <= key);
+        .partition_point(|sep| self.cmp.cmp_keys(sep.key(&self.arena), key) != Ordering::Greater);
       node = internal.children[child_idx];
       level -= 1;
     }
@@ -458,7 +532,7 @@ impl ArenaBTree {
       let internal = &self.internals[internal_idx];
       let child_idx = internal
         .seps
-        .partition_point(|sep| sep.key(&self.arena) <= key);
+        .partition_point(|sep| self.cmp.cmp_keys(sep.key(&self.arena), key) != Ordering::Greater);
       if *stack_len < MAX_STACK_DEPTH {
         stack[*stack_len] = (internal_idx, child_idx);
         *stack_len += 1;
@@ -550,7 +624,7 @@ impl ArenaBTree {
       return None;
     }
     let leaf_idx = self.locate_leaf(key);
-    let slot_idx = match self.leaves[leaf_idx].search(&self.arena, key) {
+    let slot_idx = match self.leaves[leaf_idx].search(&self.arena, &self.cmp, key) {
       Ok(idx) | Err(idx) => idx,
     };
     if slot_idx < self.leaves[leaf_idx].entries.len() {
@@ -670,15 +744,15 @@ impl ArenaBTree {
 }
 
 /// Zero-copy bidirectional cursor over an [`ArenaBTree`].
-pub struct ArenaRangeIter<'a> {
-  table: &'a ArenaBTree,
+pub struct ArenaRangeIter<'a, C = ByteCmp> {
+  table: &'a ArenaBTree<C>,
   pos: Option<(usize, usize)>,
   start: &'a [u8],
   end: &'a [u8],
   reverse: bool,
 }
 
-impl fmt::Debug for ArenaRangeIter<'_> {
+impl<C> fmt::Debug for ArenaRangeIter<'_, C> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.debug_struct("ArenaRangeIter")
       .field("pos", &self.pos)
@@ -687,7 +761,7 @@ impl fmt::Debug for ArenaRangeIter<'_> {
   }
 }
 
-impl<'a> Iterator for ArenaRangeIter<'a> {
+impl<'a, C: KeyCmp> Iterator for ArenaRangeIter<'a, C> {
   type Item = (&'a [u8], Option<&'a [u8]>);
 
   fn next(&mut self) -> Option<Self::Item> {
@@ -697,12 +771,13 @@ impl<'a> Iterator for ArenaRangeIter<'a> {
     let v = entry.val(&self.table.arena);
 
     if self.reverse {
-      self.pos = self.table.step_prev(li, si).filter(|&(nli, nsi)| {
-        self.table.leaves[nli].entries[nsi].key(&self.table.arena) >= self.start
-      });
+      self.pos = self
+        .table
+        .step_prev(li, si)
+        .filter(|&(nli, nsi)| self.table.cmp_slot(nli, nsi, self.start) != Ordering::Less);
     } else {
       self.pos = self.table.step_next(li, si).filter(|&(nli, nsi)| {
-        self.end.is_empty() || self.table.leaves[nli].entries[nsi].key(&self.table.arena) < self.end
+        self.end.is_empty() || self.table.cmp_slot(nli, nsi, self.end) == Ordering::Less
       });
     }
 
@@ -710,4 +785,4 @@ impl<'a> Iterator for ArenaRangeIter<'a> {
   }
 }
 
-impl FusedIterator for ArenaRangeIter<'_> {}
+impl<C: KeyCmp> FusedIterator for ArenaRangeIter<'_, C> {}
