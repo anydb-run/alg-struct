@@ -91,4 +91,40 @@ fn offset_overflow_rejected_atomically_and_reclaimed_by_compact() {
   assert_eq!(tree.len(), 2);
   assert_eq!(tree.get(b"a"), Some(Some(b"small".as_slice())));
   assert_eq!(tree.get(b"b"), Some(Some([2u8; 30].as_slice())));
+
+  // Overwriting a tombstone near the cap must also reject atomically without mutating state.
+  let mut tomb_tree = ArenaBTree::with_max_arena_bytes(16, 16);
+  assert_eq!(tomb_tree.try_insert(b"tomb", None), Ok(()));
+  assert_eq!(tomb_tree.try_insert(b"pad", Some(&[9u8; 8])), Ok(()));
+  assert_eq!(
+    tomb_tree.try_insert(b"tomb", Some(&[7u8; 2])),
+    Err(ArenaErr::OffsetOverflow)
+  );
+  assert_eq!(tomb_tree.get(b"tomb"), Some(None));
+  assert_eq!(tomb_tree.dead_bytes(), 0);
+}
+
+#[test]
+fn empty_tree_and_zero_budget_overflow_leave_tree_unmodified() {
+  let mut zero_tree = ArenaBTree::with_max_arena_bytes(0, 0);
+  assert_eq!(zero_tree.try_insert(b"", None), Ok(()));
+  assert_eq!(zero_tree.len(), 1);
+  assert_eq!(zero_tree.get(b""), Some(None));
+  assert_eq!(
+    zero_tree.try_insert(b"k", None),
+    Err(ArenaErr::OffsetOverflow)
+  );
+  assert_eq!(zero_tree.len(), 1);
+  assert_eq!(zero_tree.get(b"k"), None);
+
+  let mut empty_tree = ArenaBTree::with_max_arena_bytes(0, 8);
+  assert_eq!(
+    empty_tree.try_insert(b"abcd", Some(b"12345")),
+    Err(ArenaErr::OffsetOverflow)
+  );
+  assert!(empty_tree.is_empty());
+  assert_eq!(empty_tree.height(), 0);
+  assert_eq!(empty_tree.len(), 0);
+  assert_eq!(empty_tree.dead_bytes(), 0);
+  assert_eq!(empty_tree.iter().next(), None);
 }
