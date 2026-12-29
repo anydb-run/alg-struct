@@ -104,10 +104,10 @@ impl FlatMultiMap {
       return self.heap_bytes();
     }
     let old_groups = self.slot_li.len() / GROUP_WIDTH;
-    let table_peak = if old_groups == 0 {
-      let groups = table_groups(add_rows);
-      let prev_groups = if groups > 1 { groups / 2 } else { 0 };
-      multi_table_bytes(prev_groups.saturating_add(groups))
+    let table_peak = if old_groups == 0
+      || (self.occupied_cnt == 0 && self.next_li.is_empty() && add_rows > self.growth_left)
+    {
+      multi_table_bytes(table_groups(add_rows))
     } else if add_rows <= self.growth_left {
       self.current_table_bytes()
     } else {
@@ -129,11 +129,8 @@ impl FlatMultiMap {
   /// Worst-case peak bytes of a freshly cleared or released table holding `row_cnt` build rows.
   #[inline]
   pub fn estimate_peak_byte(row_cnt: usize) -> usize {
-    let groups = table_groups(row_cnt);
-    let prev_groups = if groups > 1 { groups / 2 } else { 0 };
-    let table_peak = multi_table_bytes(prev_groups.saturating_add(groups));
-    let next_peak = row_cnt.saturating_mul(2).saturating_mul(size_of::<u32>());
-    table_peak.saturating_add(next_peak)
+    multi_table_bytes(table_groups(row_cnt))
+      .saturating_add(row_cnt.saturating_mul(size_of::<u32>()))
   }
 
   #[inline]
@@ -170,8 +167,12 @@ impl FlatMultiMap {
 
   /// Appends a batch of build row hashes, linking duplicates via head insertion.
   pub fn push_many(&mut self, hash_li: &[Option<u64>]) -> Result<(), Error> {
-    if self.slot_li.is_empty() && !hash_li.is_empty() {
+    if (self.slot_li.is_empty()
+      || (self.occupied_cnt == 0 && self.next_li.is_empty() && hash_li.len() > self.growth_left))
+      && !hash_li.is_empty()
+    {
       let epoch = self.epoch;
+      self.release();
       *self = Self::new(hash_li.len());
       self.epoch = epoch;
     }

@@ -57,8 +57,9 @@ fn ordering_and_canonical_key_equivalence() -> Result<(), JsonbError> {
     );
   }
 
-  // Structural rank: null < string < number < bool < array < object.
+  // Structural rank: root [] < null < string < number < bool < nonempty array < object.
   let ordered = [
+    JsonbDoc::from_json_str("[]")?,
     JsonbDoc::from_json_str("null")?,
     JsonbDoc::from_json_str(r#""z""#)?,
     JsonbDoc::from_json_str("-1e50")?,
@@ -66,8 +67,8 @@ fn ordering_and_canonical_key_equivalence() -> Result<(), JsonbError> {
     JsonbDoc::from_json_str("false")?,
     JsonbDoc::from_json_str("true")?,
     JsonbDoc::from_json_str("[1]")?,
-    JsonbDoc::from_json_str(r#"{"b":1}"#)?,
     JsonbDoc::from_json_str(r#"{"aa":1}"#)?,
+    JsonbDoc::from_json_str(r#"{"b":1}"#)?,
   ];
   for pair in ordered.windows(2) {
     assert!(
@@ -77,6 +78,8 @@ fn ordering_and_canonical_key_equivalence() -> Result<(), JsonbError> {
       pair[1].to_json_string()
     );
   }
+  assert!(JsonbDoc::from_json_str("[[]]")? > JsonbDoc::from_json_str("[null]")?);
+  assert!(JsonbDoc::from_json_str(r#"{"a":[]}"#)? > JsonbDoc::from_json_str(r#"{"a":null}"#)?);
 
   assert_eq!(cmp_decimal_text(b"1.50", b"15e-1"), Ordering::Equal);
   assert_eq!(cmp_decimal_text(b"-10", b"-2"), Ordering::Less);

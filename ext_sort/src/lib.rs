@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+use core::convert::Infallible;
 mod codec;
 mod merge;
 mod run;
@@ -95,7 +96,7 @@ pub enum DupPolicy {
 
 /// Failure of one external sort step, optionally wrapping a backend error `E`.
 #[derive(Debug, thiserror::Error)]
-pub enum SortError<E = core::convert::Infallible> {
+pub enum SortError<E = Infallible> {
   /// A run record violated framing, CRC32C, or varint invariants.
   #[error("corrupt sort record")]
   CorruptRecord,

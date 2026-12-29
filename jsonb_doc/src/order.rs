@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 use itoa::Buffer;
 
 use crate::{
-  JsonbKind, MAX_TRAVERSAL_DEPTH, TAG_INT64, TAG_NUMBER, cmp_key_bytes,
+  JsonbKind, MAX_TRAVERSAL_DEPTH, TAG_INT64, TAG_NUMBER,
   num_cmp::cmp_decimal_text,
   reader::{JsonbContainer, JsonbRef, JsonbValRef},
 };
@@ -80,14 +80,17 @@ impl Ord for JsonbValRef<'_> {
 }
 
 #[inline]
-fn val_type_rank(val: JsonbValRef<'_>) -> u8 {
+fn val_type_rank(val: JsonbValRef<'_>, depth: usize) -> u8 {
   match val.kind() {
-    JsonbKind::Null => 0,
-    JsonbKind::String => 1,
-    JsonbKind::Number => 2,
-    JsonbKind::Bool => 3,
-    JsonbKind::Array => 4,
-    JsonbKind::Object => 5,
+    // Only an empty array at the document root precedes scalars (PostgreSQL
+    // rawScalar compatibility); nested empty arrays stay in the array rank.
+    JsonbKind::Array if depth == 0 && val.as_container().is_some_and(|a| a.header().1 == 0) => 0,
+    JsonbKind::Null => 1,
+    JsonbKind::String => 2,
+    JsonbKind::Number => 3,
+    JsonbKind::Bool => 4,
+    JsonbKind::Array => 5,
+    JsonbKind::Object => 6,
   }
 }
 
@@ -95,7 +98,7 @@ fn cmp_val(lhs: JsonbValRef<'_>, rhs: JsonbValRef<'_>, depth: usize) -> Ordering
   if depth > MAX_TRAVERSAL_DEPTH {
     return Ordering::Equal;
   }
-  let rank_ord = val_type_rank(lhs).cmp(&val_type_rank(rhs));
+  let rank_ord = val_type_rank(lhs, depth).cmp(&val_type_rank(rhs, depth));
   if rank_ord != Ordering::Equal {
     return rank_ord;
   }
@@ -152,7 +155,8 @@ fn cmp_val(lhs: JsonbValRef<'_>, rhs: JsonbValRef<'_>, depth: usize) -> Ordering
         let (Some((lk, lv)), Some((rk, rv))) = (lo.object_pair(idx), ro.object_pair(idx)) else {
           return Ordering::Equal;
         };
-        let key_ord = cmp_key_bytes(lk.as_bytes(), rk.as_bytes());
+        // Storage orders keys by (len, bytes), while structural comparison uses UTF-8 string order.
+        let key_ord = lk.as_bytes().cmp(rk.as_bytes());
         if key_ord != Ordering::Equal {
           return key_ord;
         }

@@ -197,6 +197,10 @@ fn extreme_hint_estimation_never_overflows() {
 fn peak_byte_estimation_bounds_growth_and_zero_push() {
   let mut map = FlatMultiMap::new(4);
   assert_eq!(map.peak_after_push_byte(0), map.heap_bytes());
+  assert_eq!(
+    FlatMultiMap::new(0).peak_after_push_byte(64),
+    FlatMultiMap::estimate_heap_bytes(64)
+  );
   let initial_peak = map.peak_after_push_byte(8);
   assert!(initial_peak >= map.heap_bytes());
 

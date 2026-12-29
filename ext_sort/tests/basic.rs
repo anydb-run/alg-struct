@@ -1,7 +1,7 @@
 //! Integration tests for run buffering, framed decoding, duplicate policies,
 //! incremental k-way merging, and multi-round merge simulation.
 
-use std::error::Error;
+use std::{error::Error, io};
 
 use ext_sort::{
   DEFAULT_BUDGET_BYTE, DEFAULT_MERGE_FAN_IN, DEFAULT_READ_CHUNK_BYTE, DEFAULT_WRITE_CHUNK_BYTE,
@@ -532,10 +532,10 @@ fn cfg_and_error_helpers() -> TestResult {
     Err(SortError::InvalidCfg(_))
   ));
 
-  let backend_err: SortError<std::io::Error> = SortError::Backend(std::io::Error::other("boom"));
+  let backend_err: SortError<io::Error> = SortError::Backend(io::Error::other("boom"));
   let mapped: SortError<u32> = backend_err.map_backend(|_| 7);
   assert_eq!(mapped.into_backend(), Some(7));
-  let conflict: SortError<std::io::Error> = SortError::Conflict;
+  let conflict: SortError<io::Error> = SortError::Conflict;
   assert!(conflict.into_backend().is_none());
   Ok(())
 }
